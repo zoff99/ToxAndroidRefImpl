@@ -40,6 +40,7 @@ Join a growing community of security-conscious people. Check out these featured 
 *   **[ToFShare](https://github.com/zoff99/ToFShare)**: Secure decentralized file sharing for Android using the Tox protocol.
 *   **[tox_videoplayer](https://github.com/zoff99/tox_videoplayer)**: A command-line application that streams video and audio content over the Tox network.
 *   **[Tox Kodi video addon](https://github.com/zoff99/kodi_tox_plugin)**: Kodi add-on for streaming video from a Tox client.
+*   **[EasyFill](https://github.com/zoff99/easyfill)**: Private, offline, one-click Firefox form filler.
 
 Latest Automated Screenshots
 =
