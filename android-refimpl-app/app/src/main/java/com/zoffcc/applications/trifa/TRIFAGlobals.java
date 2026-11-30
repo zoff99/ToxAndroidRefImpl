@@ -363,6 +363,10 @@ public class TRIFAGlobals
     // notification shown after a full import finishes (success or failure)
     public static final String FULL_IMPORT_NOTIFICATION_CHANNEL_ID = "trifa_full_import";
     public static final int FULL_IMPORT_RESULT_NOTIFICATION_ID = 293821042;
+    // ongoing notification shown while a full import is running
+    public static final int FULL_IMPORT_ONGOING_NOTIFICATION_ID = 293821043;
+    // update the ongoing import notification at most once per this interval
+    public static final int FULL_IMPORT_NOTIFICATION_UPDATE_INTERVAL_MS = 1000;
     // after a full import the process is exited and restarted via AlarmManager,
     // because the database connection is closed and the old UI must not live on
     public static final int FULL_IMPORT_RESTART_DELAY_MS = 500;

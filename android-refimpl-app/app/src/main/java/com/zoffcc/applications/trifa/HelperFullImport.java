@@ -31,6 +31,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
+import android.text.format.Formatter;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.NotificationCompat;
@@ -76,7 +77,9 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MAX_SEARCH_
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MAX_STRING_LENGTH;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MIC_GAIN_MAX;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_NOTIFICATION_CHANNEL_ID;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_NUMERIC_MAX;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_ONGOING_NOTIFICATION_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_RESTART_DELAY_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_RESTART_REQUEST_CODE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_RESULT_NOTIFICATION_ID;
@@ -112,6 +115,10 @@ import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
  * imported settings can change the dark-mode preference, which recreates
  * activities and would destroy a success dialog before its OK button could
  * restart the app.
+ *
+ * While the import runs, an ongoing notification shows the current phase
+ * and how many bytes have been read/written, so a large import does not
+ * look like the app is doing nothing.
  *
  * Diagnostics: every important step logs to the tag TRIFA.FullImport.
  * The logs intentionally do not contain passwords, database keys or
@@ -209,6 +216,11 @@ public class HelperFullImport
                            " tox_service_present=" + (MainActivity.tox_service_fg != null) +
                            " halt_tox_thread=" + MainActivity.HALT_TOX_THREAD);
 
+        // Tell the user that the import is running. This is especially
+        // important for large zip files, where validation alone can take
+        // a long time before anything is restored.
+        show_ongoing_notification(app_context);
+
         try
         {
             // ---------- 1. validation pass: read the zip, change nothing ----------
@@ -254,7 +266,7 @@ public class HelperFullImport
                 else
                 {
                     // skip the data of every other entry (just read past it)
-                    long discarded_bytes = discard_entry(zip_check, safe_name);
+                    long discarded_bytes = discard_entry(zip_check, safe_name, app_context, true);
                     FullImportLog.info("validation entry discarded: import_id=" + import_id +
                                        " name=" + safe_name +
                                        " bytes=" + discarded_bytes);
@@ -302,6 +314,8 @@ public class HelperFullImport
             FullImportLog.info("restore stream open complete: import_id=" + import_id);
 
             // ---------- 3. stop tox (blueprint: import_toxsave_file_unsecure) ----------
+            update_ongoing_notification(app_context,
+                                        app_context.getString(R.string.full_import_notification_stopping_tox_text));
             FullImportLog.info("tox stop begin: import_id=" + import_id +
                                " is_tox_started=" + is_tox_started +
                                " stop_tox_fg_done=" + stop_tox_fg_done +
@@ -377,7 +391,7 @@ public class HelperFullImport
                     skipped_file_count++;
                     FullImportLog.info("restore entry skipped: import_id=" + import_id +
                                        " name=" + safe_name);
-                    long discarded_bytes = discard_entry(zip_restore, safe_name);
+                    long discarded_bytes = discard_entry(zip_restore, safe_name, app_context, false);
                     FullImportLog.info("restore entry discarded: import_id=" + import_id +
                                        " name=" + safe_name +
                                        " bytes=" + discarded_bytes);
@@ -385,7 +399,7 @@ public class HelperFullImport
                 }
 
                 File dest_file = new File(dest_dir + "/" + name);
-                stream_entry_to_file(zip_restore, dest_file);
+                stream_entry_to_file(zip_restore, dest_file, app_context);
                 restored_file_count++;
                 FullImportLog.info("restore entry complete: import_id=" + import_id +
                                    " name=" + safe_name +
@@ -400,11 +414,14 @@ public class HelperFullImport
                                " skipped_files=" + skipped_file_count);
 
             // ---------- 5. restore the settings ----------
+            update_ongoing_notification(app_context,
+                                        app_context.getString(R.string.full_import_notification_applying_settings_text));
             apply_settings(activity, checked_settings);
 
             // ---------- 6. restart ----------
             FullImportLog.info("run success: import_id=" + import_id +
                                " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms));
+            cancel_ongoing_notification(app_context);
             show_result_notification(app_context, true, null, import_id);
             schedule_restart_and_exit(app_context, import_id, true);
         }
@@ -416,6 +433,7 @@ public class HelperFullImport
                                 " exception=" + e.getClass().getName(), e);
             close_zip_stream(zip_check);
             close_zip_stream(zip_restore);
+            cancel_ongoing_notification(app_context);
 
             if (tox_stopped)
             {
@@ -440,6 +458,9 @@ public class HelperFullImport
         }
         finally
         {
+            // Safety net: never leave the "import running" notification
+            // behind when the import ends or fails.
+            cancel_ongoing_notification(app_context);
             FullImportLog.info("run end: import_id=" + import_id +
                                " tox_stopped=" + tox_stopped +
                                " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms));
@@ -536,7 +557,7 @@ public class HelperFullImport
      * Streams the current zip entry directly into its destination file.
      * The zip stream is NOT closed here, only the file output stream.
      */
-    private static void stream_entry_to_file(ZipInputStream zip_in, File dest_file) throws Exception
+    private static void stream_entry_to_file(ZipInputStream zip_in, File dest_file, Context c) throws Exception
     {
         String safe_name = FullImportLog.entry_name(dest_file.getName());
         FullImportLog.info("stream_entry_to_file begin: name=" + safe_name);
@@ -544,7 +565,12 @@ public class HelperFullImport
         OutputStream out = null;
         long total_bytes = 0;
         long next_progress_bytes = PROGRESS_LOG_INTERVAL_BYTES;
+        long next_notification_ms = 0;
         final long start_ms = System.currentTimeMillis();
+
+        update_ongoing_notification(c, c.getString(R.string.full_import_notification_restoring_text,
+                                                   safe_name, Formatter.formatFileSize(c, 0)));
+        next_notification_ms = System.currentTimeMillis() + FULL_IMPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 
         try
         {
@@ -563,8 +589,18 @@ public class HelperFullImport
                                        " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
                     next_progress_bytes += PROGRESS_LOG_INTERVAL_BYTES;
                 }
+
+                long now_ms = System.currentTimeMillis();
+                if (now_ms >= next_notification_ms)
+                {
+                    update_ongoing_notification(c, c.getString(R.string.full_import_notification_restoring_text,
+                                                               safe_name, Formatter.formatFileSize(c, total_bytes)));
+                    next_notification_ms = now_ms + FULL_IMPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
+                }
             }
             out.flush();
+            update_ongoing_notification(c, c.getString(R.string.full_import_notification_restoring_text,
+                                                       safe_name, Formatter.formatFileSize(c, total_bytes)));
             FullImportLog.info("stream_entry_to_file flushed: name=" + safe_name +
                                " bytes=" + total_bytes +
                                " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
@@ -609,14 +645,30 @@ public class HelperFullImport
      * Reads and discards the data of the current zip entry, so the stream
      * advances to the next entry. Returns the number of bytes discarded.
      */
-    private static long discard_entry(ZipInputStream zip_in, String safe_name) throws Exception
+    private static long discard_entry(ZipInputStream zip_in, String safe_name, Context c,
+                                      boolean validating) throws Exception
     {
         FullImportLog.info("discard_entry begin: name=" + safe_name);
         byte[] chunk = new byte[FULL_EXPORT_COPY_BUFFER_BYTES];
         long total_bytes = 0;
         long next_progress_bytes = PROGRESS_LOG_INTERVAL_BYTES;
+        long next_notification_ms = 0;
         final long start_ms = System.currentTimeMillis();
         int bytes_read;
+
+        final int notification_text_res;
+        if (validating)
+        {
+            notification_text_res = R.string.full_import_notification_validating_text;
+        }
+        else
+        {
+            notification_text_res = R.string.full_import_notification_restoring_text;
+        }
+
+        update_ongoing_notification(c, c.getString(notification_text_res,
+                                                   safe_name, Formatter.formatFileSize(c, 0)));
+        next_notification_ms = System.currentTimeMillis() + FULL_IMPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 
         while ((bytes_read = zip_in.read(chunk)) != -1)
         {
@@ -630,8 +682,18 @@ public class HelperFullImport
                                    " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
                 next_progress_bytes += PROGRESS_LOG_INTERVAL_BYTES;
             }
+
+            long now_ms = System.currentTimeMillis();
+            if (now_ms >= next_notification_ms)
+            {
+                update_ongoing_notification(c, c.getString(notification_text_res,
+                                                           safe_name, Formatter.formatFileSize(c, total_bytes)));
+                next_notification_ms = now_ms + FULL_IMPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
+            }
         }
 
+        update_ongoing_notification(c, c.getString(notification_text_res,
+                                                   safe_name, Formatter.formatFileSize(c, total_bytes)));
         FullImportLog.info("discard_entry complete: name=" + safe_name +
                            " bytes=" + total_bytes +
                            " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
@@ -1015,6 +1077,95 @@ public class HelperFullImport
         else
         {
             FullImportLog.error("apply_settings commit returned false: count=" + checked_settings.size());
+        }
+    }
+
+    /**
+     * Shows the ongoing "import running" notification. It can not be swiped
+     * away while the import is running, so the user always sees that TRIfA
+     * is busy. If notifications are disabled or fail for any reason, the
+     * import still continues.
+     */
+    private static void show_ongoing_notification(Context c)
+    {
+        FullImportLog.info("ongoing notification begin");
+
+        try
+        {
+            ensure_notification_channel(c);
+            Notification notification = new NotificationCompat.Builder(c, FULL_IMPORT_NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.circle_manuallyoffline_notification)
+                    .setContentTitle(c.getString(R.string.full_import_notification_running_title))
+                    .setContentText(c.getString(R.string.full_import_notification_running_text))
+                    .setStyle(new NotificationCompat.BigTextStyle()
+                            .bigText(c.getString(R.string.full_import_notification_running_text)))
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setProgress(0, 0, true)
+                    .build();
+
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null)
+            {
+                nm.notify(FULL_IMPORT_ONGOING_NOTIFICATION_ID, notification);
+                FullImportLog.info("ongoing notification posted");
+            }
+        }
+        catch (Exception e)
+        {
+            FullImportLog.warn("ongoing notification failed", e);
+        }
+    }
+
+    /**
+     * Updates the text of the ongoing "import running" notification.
+     * This is called at most once per second while large zip entries are
+     * read or written, so the notification does not spam the system.
+     */
+    private static void update_ongoing_notification(Context c, String text)
+    {
+        try
+        {
+            Notification notification = new NotificationCompat.Builder(c, FULL_IMPORT_NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.circle_manuallyoffline_notification)
+                    .setContentTitle(c.getString(R.string.full_import_notification_running_title))
+                    .setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setProgress(0, 0, true)
+                    .build();
+
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null)
+            {
+                nm.notify(FULL_IMPORT_ONGOING_NOTIFICATION_ID, notification);
+            }
+        }
+        catch (Exception e)
+        {
+            // A notification problem must never stop the import itself.
+            FullImportLog.warn("ongoing notification update failed", e);
+        }
+    }
+
+    /**
+     * Removes the ongoing "import running" notification.
+     */
+    private static void cancel_ongoing_notification(Context c)
+    {
+        try
+        {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null)
+            {
+                nm.cancel(FULL_IMPORT_ONGOING_NOTIFICATION_ID);
+                FullImportLog.info("ongoing notification cancelled");
+            }
+        }
+        catch (Exception e)
+        {
+            FullImportLog.warn("ongoing notification cancel failed", e);
         }
     }
 
