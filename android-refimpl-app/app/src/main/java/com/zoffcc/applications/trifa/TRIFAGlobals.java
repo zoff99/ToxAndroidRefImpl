@@ -346,6 +346,21 @@ public class TRIFAGlobals
     // padding around the password input in the export password dialog
     public static final int FULL_EXPORT_PASSWORD_DIALOG_PADDING_DP = 20;
 
+    // ---- full import (Maintenance screen) ----
+    // wait loop while the tox thread stops (blueprint: savedata import)
+    public static final int FULL_IMPORT_WAIT_FOR_TOX_STOP_SLEEP_MS = 50;
+    public static final int FULL_IMPORT_STOP_TIMEOUT_MS = 60000;
+    // sanity check limits for imported settings
+    public static final int FULL_IMPORT_MAX_STRING_LENGTH = 4096;
+    public static final int FULL_IMPORT_MAX_MUTED_PEERS_LENGTH = 65536;
+    public static final int FULL_IMPORT_MAX_DB_KEY_LENGTH = 256;
+    public static final int FULL_IMPORT_MAX_SEARCH_FILTER_LENGTH = 256;
+    public static final int FULL_IMPORT_FONT_SIZE_MAX = 6;
+    public static final int FULL_IMPORT_DARK_MODE_MAX = 2;
+    public static final int FULL_IMPORT_BATTERY_TIMEOUT_MAX = 1440;
+    public static final int FULL_IMPORT_MIC_GAIN_MAX = 100;
+    public static final int FULL_IMPORT_NUMERIC_MAX = 1000000;
+
     static int CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX = 10;
     static int CONFERENCE_CHAT_DRAWER_ICON_CORNER_RADIUS_IN_PX = 20;
 

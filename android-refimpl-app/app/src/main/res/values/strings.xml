@@ -1,6 +1,24 @@
 <resources>
     <string name="app_name" translatable="false">TRIfA</string>
     <string name="layout___full_export">Full Export (all data as zip)</string>
+    <string name="layout___full_import">Full Import (restore all data from zip)</string>
+    <string name="full_import_confirm_title">Full Import</string>
+    <string name="full_import_confirm_message">Really want to fully import all data?\n\nEVERYTHING currently in TRIfA will be LOST and replaced with the data from the zip file!\n\nMake sure you have a backup of your current data.</string>
+    <string name="full_import_confirm2_title">Full Import - LAST WARNING</string>
+    <string name="full_import_confirm2_message">Are you really sure? All current friends, chats, groups, files and settings will be overwritten. This cannot be undone!</string>
+    <string name="full_import_confirm_ok">Yes, import everything</string>
+    <string name="full_import_confirm2_ok">Yes, I am sure</string>
+    <string name="full_import_password_title">Import Password</string>
+    <string name="full_import_password_message">If the zip file is password protected, enter the password. Otherwise import without a password.</string>
+    <string name="full_import_password_skip">Import without password</string>
+    <string name="full_import_password_ok">Import</string>
+    <string name="full_import_error_generic">Import failed: %1$s</string>
+    <string name="full_import_error_encrypted">The zip file is password protected. Please enter the password.</string>
+    <string name="full_import_error_invalid">The zip file is not a valid TRIfA full export (required files are missing).</string>
+    <string name="full_import_error_title">Full Import FAILED</string>
+    <string name="full_import_error_restart_hint">\n\nTox was already stopped. Please restart TRIfA manually.</string>
+    <string name="full_import_success_title">Full Import OK</string>
+    <string name="full_import_success_message">All data was imported. TRIfA will now restart.</string>
     <string name="full_export_confirm_title">Full Export</string>
     <string name="full_export_confirm_message">Really want to fully export all data?\n\nThis exports the databases, the tox save files and all settings into one zip file. Tox is stopped while the export runs. This can take a long time.</string>
     <string name="full_export_password_title">Export Password (optional)</string>

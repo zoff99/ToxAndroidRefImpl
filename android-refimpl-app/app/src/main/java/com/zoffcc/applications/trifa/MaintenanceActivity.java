@@ -162,6 +162,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     Button button_export_encrypted_chats;
     Button button_import_savedata;
     Button button_full_export;
+    Button button_full_import;
     Button button_report_issue;
     Button reveal_passwords;
     Button share_crash_report;
@@ -188,6 +189,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     private static final int REQUEST_CODE_SAVEDATA_EXPORT = 4501;
     private static final int REQUEST_CODE_SAVEDATA_IMPORT = 4572;
     private static final int REQUEST_CODE_FULL_EXPORT = 4503;
+    private static final int REQUEST_CODE_FULL_IMPORT = 4573;
     private static final String PREFS_KEY_SAVEDATA_EXPORT = "savedata_export_dir";
     private static final String PREFS_KEY_FULL_EXPORT = "full_export_dir";
 
@@ -202,6 +204,11 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     // can forward the folder picker result to it
     @SuppressLint("StaticFieldLeak")
     private static DocumentExporter full_export_exporter = null;
+
+    // importer instance for the "full import" button, so onActivityResult
+    // can forward the file picker result to it
+    @SuppressLint("StaticFieldLeak")
+    private static DocumentImporter full_import_importer = null;
 
     @SuppressLint("SetTextI18n")
     @Override
@@ -228,6 +235,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         button_export_encrypted_chats = (Button) findViewById(R.id.button_export_encrypted_chats);
         button_import_savedata = (Button) findViewById(R.id.button_import_savedata);
         button_full_export = (Button) findViewById(R.id.button_full_export);
+        button_full_import = (Button) findViewById(R.id.button_full_import);
         button_report_issue = (Button) findViewById(R.id.button_report_issue);
         reveal_passwords = (Button) findViewById(R.id.reveal_passwords);
         share_crash_report = (Button) findViewById(R.id.share_crash_report);
@@ -662,6 +670,37 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                         }
                     });
                     builder.setNegativeButton("Cancel", null);
+
+                    AlertDialog dialog = builder.create();
+                    dialog.show();
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            }
+        });
+
+        button_full_import.setOnClickListener(new View.OnClickListener()
+        {
+            @Override
+            public void onClick(View v)
+            {
+                try
+                {
+                    AlertDialog.Builder builder = new AlertDialog.Builder(this_context);
+                    builder.setIcon(R.drawable.ic_full_import_warning);
+                    builder.setTitle(R.string.full_import_confirm_title);
+                    builder.setMessage(R.string.full_import_confirm_message);
+
+                    builder.setPositiveButton(R.string.full_import_confirm_ok, new DialogInterface.OnClickListener()
+                    {
+                        public void onClick(DialogInterface dialog, int id)
+                        {
+                            confirm_full_import_again(this_activity);
+                        }
+                    });
+                    builder.setNegativeButton(R.string.cancel, null);
 
                     AlertDialog dialog = builder.create();
                     dialog.show();
@@ -1662,6 +1701,130 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     }
 
     /**
+     * Second confirmation for the full import, with the big red warning
+     * icon again. Only after this dialog the file picker is opened.
+     */
+    private static void confirm_full_import_again(final Activity activity)
+    {
+        try
+        {
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setIcon(R.drawable.ic_full_import_warning);
+            builder.setTitle(R.string.full_import_confirm2_title);
+            builder.setMessage(R.string.full_import_confirm2_message);
+
+            builder.setPositiveButton(R.string.full_import_confirm2_ok, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    pick_full_import_file(activity);
+                }
+            });
+            builder.setNegativeButton(R.string.cancel, null);
+
+            AlertDialog dialog = builder.create();
+            dialog.show();
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Opens the file picker and copies the selected zip into the staging
+     * directory. Nothing is imported yet at this point.
+     */
+    private static void pick_full_import_file(final Activity activity)
+    {
+        try
+        {
+            if (full_import_importer == null)
+            {
+                full_import_importer = new DocumentImporter(activity, REQUEST_CODE_FULL_IMPORT);
+            }
+
+            // pick the zip and get its Uri directly. The file is NOT copied
+            // anywhere; the import streams straight from this Uri.
+            full_import_importer.pickFileUri(TRIFAGlobals.FULL_EXPORT_ZIP_MIME_TYPE,
+                                             new DocumentImporter.UriPickCallback()
+                                             {
+                                                 @Override
+                                                 public void onUriPicked(Uri uri)
+                                                 {
+                                                     ask_full_import_password(activity, uri);
+                                                 }
+
+                                                 @Override
+                                                 public void onError(String message)
+                                                 {
+                                                     display_toast(activity.getString(R.string.full_import_error_generic,
+                                                                                      message), false, 800);
+                                                 }
+                                             });
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Asks for the zip password before the full import.
+     * "Import" uses the entered password (empty means no password),
+     * "Import without password" tries to import without a password.
+     */
+    private static void ask_full_import_password(final Activity activity, final Uri zip_uri)
+    {
+        try
+        {
+            final EditText password_input = new EditText(activity);
+            password_input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            password_input.setHint(R.string.full_export_password_hint);
+
+            // wrap the input field so it has some padding inside the dialog
+            LinearLayout wrapper = new LinearLayout(activity);
+            wrapper.setOrientation(LinearLayout.VERTICAL);
+            int padding = (int) dp2px(TRIFAGlobals.FULL_EXPORT_PASSWORD_DIALOG_PADDING_DP);
+            wrapper.setPadding(padding, padding, padding, padding);
+            wrapper.addView(password_input);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle(R.string.full_import_password_title);
+            builder.setMessage(R.string.full_import_password_message);
+            builder.setView(wrapper);
+
+            builder.setPositiveButton(R.string.full_import_password_ok, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    String password = password_input.getText().toString();
+                    if (password.isEmpty())
+                    {
+                        password = null;
+                    }
+                    HelperFullImport.start_full_import(activity, zip_uri, password);
+                }
+            });
+            builder.setNeutralButton(R.string.full_import_password_skip, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    HelperFullImport.start_full_import(activity, zip_uri, null);
+                }
+            });
+            builder.setNegativeButton(R.string.cancel, null);
+
+            AlertDialog dialog = builder.create();
+            dialog.show();
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /**
      * Asks for an optional zip password before the full export.
      * "Export" uses the entered password (empty means no password),
      * "Skip password" always exports without a password.
@@ -2422,6 +2585,19 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                 try
                 {
                     full_export_exporter.handleActivityResult(requestCode, resultCode, data);
+                }
+                catch (Exception ignored)
+                {
+                }
+            }
+        }
+        else if (requestCode == REQUEST_CODE_FULL_IMPORT)
+        {
+            if (full_import_importer != null)
+            {
+                try
+                {
+                    full_import_importer.handleActivityResult(requestCode, resultCode, data);
                 }
                 catch (Exception ignored)
                 {

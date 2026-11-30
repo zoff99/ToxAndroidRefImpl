@@ -23,11 +23,19 @@ public class DocumentImporter {
     private String pendingDestPath = null;
     private String pendingDestFileName = null;
     private ImportCallback pendingCallback = null;
+    private UriPickCallback pendingUriCallback = null;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public interface ImportCallback {
         void onSuccess();
+        void onError(String message);
+    }
+
+    // Callback for pickFileUri: delivers the picked Uri without copying the file.
+    public interface UriPickCallback
+    {
+        void onUriPicked(Uri uri);
         void onError(String message);
     }
 
@@ -70,11 +78,76 @@ public class DocumentImporter {
     }
 
     /**
+     * Launches the file picker and delivers the selected Uri directly,
+     * WITHOUT copying the file to internal storage. Used by the full
+     * import, which streams the zip straight from the selected Uri so a
+     * multi-gigabyte zip is never copied to a temporary file.
+     *
+     * @param mimeType The MIME type to filter the file picker (or null/empty for any file)
+     * @param callback The callback to notify with the picked Uri or an error
+     */
+    public void pickFileUri(String mimeType, UriPickCallback callback)
+    {
+        pendingUriCallback = callback;
+        try
+        {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType((mimeType != null && !mimeType.isEmpty()) ? mimeType : "*/*");
+            activity.startActivityForResult(intent, requestCode);
+        }
+        catch (Exception e)
+        {
+            pendingUriCallback = null;
+            if (callback != null)
+            {
+                callback.onError("Could not open file picker: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Call this from your Activity's onActivityResult.
      * @return true if the request code matched and was handled by this importer.
      */
     public boolean handleActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode != this.requestCode || !pendingAction) {
+        if (requestCode != this.requestCode) {
+            return false;
+        }
+
+        // URI-only pick path (full import): deliver the picked Uri as-is,
+        // the file is NOT copied anywhere.
+        if (pendingUriCallback != null)
+        {
+            final UriPickCallback callback = pendingUriCallback;
+            pendingUriCallback = null;
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null)
+            {
+                mainHandler.post(new Runnable()
+                {
+                    @Override
+                    public void run()
+                    {
+                        callback.onError("File selection cancelled");
+                    }
+                });
+            }
+            else
+            {
+                final Uri picked_uri = data.getData();
+                mainHandler.post(new Runnable()
+                {
+                    @Override
+                    public void run()
+                    {
+                        callback.onUriPicked(picked_uri);
+                    }
+                });
+            }
+            return true;
+        }
+
+        if (!pendingAction) {
             return false;
         }
 
