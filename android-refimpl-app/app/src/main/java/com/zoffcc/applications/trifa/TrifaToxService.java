@@ -111,6 +111,7 @@ import static com.zoffcc.applications.trifa.HelperToxNotification.tox_notificati
 import static com.zoffcc.applications.trifa.HelperToxNotification.tox_notification_setup;
 import static com.zoffcc.applications.trifa.MainActivity.DEBUG_BATTERY_OPTIMIZATION_LOGGING;
 import static com.zoffcc.applications.trifa.MainActivity.DEBUG_USE_LOGFRIEND;
+import static com.zoffcc.applications.trifa.MainActivity.HALT_TOX_THREAD;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_mode;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_timeout;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__force_udp_only;
@@ -165,6 +166,7 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.ECHOBOT_TOXID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FAST_ITERATION_THRESHOLD_DURATION_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FAST_ITERATION_THRESHOLD_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.GROUP_ID_LENGTH;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.HALT_TOX_THREAD_SLEEP_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.HAVE_INTERNET_CONNECTIVITY;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.HIGH_NETWORK_ACTIVITY_THRESHOLD_KBYTES;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.LOGFRIEND_ON_STARTUP_DONE_DB_KEY;
@@ -1766,6 +1768,23 @@ public class TrifaToxService extends Service
 
         while (!stop_me)
         {
+            // A full export/import halts the tox thread: while HALT_TOX_THREAD
+            // is set, do nothing here except wait. This stops tox_iterate()
+            // from running and also keeps the loop out of battery saving sleep,
+            // so no tox data is written while the files are being copied.
+            // The stop_me check still lets the thread end on app shutdown.
+            while ((HALT_TOX_THREAD) && (!stop_me))
+            {
+                try
+                {
+                    Thread.sleep(HALT_TOX_THREAD_SLEEP_MS);
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            }
+
             long iteration_start_ms = System.currentTimeMillis(); // [ADDED] Track loop start
 
             if (tox_iteration_interval_ms < 2)

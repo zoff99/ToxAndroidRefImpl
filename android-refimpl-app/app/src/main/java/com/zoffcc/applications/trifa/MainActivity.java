@@ -441,6 +441,11 @@ public class MainActivity extends AppCompatActivity
     final static String MAIN_VFS_NAME = "files.db";
     final static String DB_SHM_EXT = "-shm";
     final static String DB_WAL_EXT = "-wal";
+    // When true, the tox main loop only waits and does not run tox_iterate()
+    // and does not enter battery saving sleep. The full export sets this to
+    // freeze all tox activity while the database and save files are copied,
+    // and resets it to false when the export is finished.
+    static volatile boolean HALT_TOX_THREAD = false;
     static String SD_CARD_TMP_DIR = "";
     static String SD_CARD_STATIC_DIR = "";
     static String SD_CARD_FILES_EXPORT_DIR = "";

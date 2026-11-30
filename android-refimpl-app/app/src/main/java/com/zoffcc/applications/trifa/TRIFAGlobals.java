@@ -324,6 +324,12 @@ public class TRIFAGlobals
     static long ONE_HOUR_IN_MS = 3600 * 1000;
     static int MESSAGES_TIMEDELTA_NO_TIMESTAMP_MS = 30 * 1000;
 
+    // While MainActivity.HALT_TOX_THREAD is true, the tox main loop does
+    // nothing except wait this many milliseconds between checks. The full
+    // export also waits this long after setting the flag, to give the tox
+    // thread time to reach the halted state before files are copied.
+    public static final int HALT_TOX_THREAD_SLEEP_MS = 100;
+
     static int CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX = 10;
     static int CONFERENCE_CHAT_DRAWER_ICON_CORNER_RADIUS_IN_PX = 20;
 

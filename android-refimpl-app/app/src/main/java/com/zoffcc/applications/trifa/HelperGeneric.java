@@ -114,6 +114,7 @@ import static com.zoffcc.applications.trifa.HelperMessage.update_message_in_db_r
 import static com.zoffcc.applications.trifa.HelperMessage.update_single_message;
 import static com.zoffcc.applications.trifa.HelperMsgNotification.change_msg_notification;
 import static com.zoffcc.applications.trifa.MainActivity.DEBUG_USE_LOGFRIEND;
+import static com.zoffcc.applications.trifa.MainActivity.HALT_TOX_THREAD;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__DB_secrect_key;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__X_battery_saving_mode;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__global_font_size;
@@ -3446,6 +3447,13 @@ public class HelperGeneric
 
     static boolean battery_saving_can_sleep()
     {
+        // never enter battery saving sleep while the tox thread is halted
+        // for a full export/import
+        if (HALT_TOX_THREAD)
+        {
+            return false;
+        }
+
         long now = System.currentTimeMillis();
 
         String cat = null;
