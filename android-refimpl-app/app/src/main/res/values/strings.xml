@@ -40,6 +40,10 @@
     <string name="full_export_notification_channel">Full Export</string>
     <string name="full_export_notification_running_title">TRIfA full export running</string>
     <string name="full_export_notification_running_text">Exporting all data. Tox is stopped until the export finishes. This can take a long time.</string>
+    <string name="full_export_notification_preparing_text">Preparing full export...</string>
+    <string name="full_export_notification_exporting_text">Exporting file %1$d/%2$d: %3$s\nRead: %4$s</string>
+    <string name="full_export_notification_settings_text">Writing settings...</string>
+    <string name="full_export_notification_finishing_text">Finishing zip file...</string>
     <string name="full_export_notification_success_title">Full export finished</string>
     <string name="full_export_notification_success_text">Zip saved in folder: %1$s - tap to open the folder</string>
     <string name="full_export_notification_error_title">Full export FAILED</string>

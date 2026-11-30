@@ -29,6 +29,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.DocumentsContract;
+import android.text.format.Formatter;
 
 import androidx.core.app.NotificationCompat;
 import androidx.documentfile.provider.DocumentFile;
@@ -65,6 +66,7 @@ import static com.zoffcc.applications.trifa.MainActivity.MAIN_VFS_NAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_COPY_BUFFER_BYTES;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATION_CHANNEL_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATION_ID;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_RESULT_NOTIFICATION_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FORMAT_VERSION;
@@ -157,10 +159,11 @@ public class HelperFullExport
      * The actual export. Runs on a background thread.
      *
      * The order is important:
-     *   1. wake the tox thread up if it is in battery saving sleep
-     *   2. halt the tox thread and wait a moment, so it really stops
-     *   3. show the ongoing "export running" notification
-     *   4. stream the zip directly into the user-selected folder (SAF)
+     *   1. show the ongoing "export running" notification immediately
+     *   2. wake the tox thread up if it is in battery saving sleep
+     *   3. halt the tox thread and wait a moment, so it really stops
+     *   4. stream the zip directly into the user-selected folder (SAF),
+     *      updating the notification with file/byte progress
      *   5. show a success or error notification
      *   6. ALWAYS un-halt the tox thread again (finally block)
      */
@@ -171,6 +174,11 @@ public class HelperFullExport
         ZipOutputStream zip_out = null;
         boolean success = false;
         String error_text = null;
+        final Context app_context = activity.getApplicationContext();
+
+        // Show the notification immediately, before halting tox or copying
+        // any data, so a large export does not look like nothing is happening.
+        show_ongoing_notification(app_context);
 
         try
         {
@@ -190,13 +198,21 @@ public class HelperFullExport
                 e.printStackTrace();
             }
 
-            // 3. tell the user that the export is running (and tox is stopped).
-            //    this notification stays until the export is finished.
-            show_ongoing_notification(activity);
+            // 3. tell the user that tox is now stopped and the export is running
+            update_ongoing_notification(app_context,
+                                        app_context.getString(R.string.full_export_notification_running_text));
 
             // 4. collect the files and build the settings json (in memory)
             ArrayList<File> files_to_export = collect_files_to_export(activity);
             String settings_json = build_settings_json(activity);
+
+            // total source bytes, used for the notification progress bar
+            long total_source_bytes = 0;
+            for (File f : files_to_export)
+            {
+                total_source_bytes += f.length();
+            }
+            long overall_bytes_read = 0;
 
             // the zip file name contains the current date and time,
             // so exports never overwrite each other
@@ -236,17 +252,26 @@ public class HelperFullExport
             }
 
             // add every data file as one zip entry, streaming its bytes
+            int file_count = files_to_export.size();
+            int file_index = 0;
             for (File f : files_to_export)
             {
+                file_index++;
+
                 // store every file under its plain name (no directories),
                 // this keeps the import side very simple
                 zip_params.setFileNameInZip(f.getName());
                 zip_out.putNextEntry(zip_params);
-                stream_file_into_zip(f, zip_out);
+                overall_bytes_read += stream_file_into_zip(f, zip_out, app_context,
+                                                           file_index, file_count,
+                                                           overall_bytes_read, total_source_bytes);
                 zip_out.closeEntry();
             }
 
             // add the settings as the last entry, straight from memory
+            update_ongoing_notification(app_context,
+                                        app_context.getString(R.string.full_export_notification_settings_text),
+                                        100);
             zip_params.setFileNameInZip(FULL_EXPORT_SETTINGS_FILENAME);
             zip_out.putNextEntry(zip_params);
             zip_out.write(settings_json.getBytes(StandardCharsets.UTF_8));
@@ -254,6 +279,9 @@ public class HelperFullExport
 
             // closing the zip stream writes the central directory and
             // finishes the zip file
+            update_ongoing_notification(app_context,
+                                        app_context.getString(R.string.full_export_notification_finishing_text),
+                                        100);
             zip_out.close();
             zip_out = null;
             saf_out.close();
@@ -276,7 +304,7 @@ public class HelperFullExport
             HALT_TOX_THREAD = false;
 
             // remove the ongoing "export running" notification
-            cancel_ongoing_notification(activity);
+            cancel_ongoing_notification(app_context);
 
             // close the streams if they are still open (error path)
             if (zip_out != null)
@@ -330,19 +358,50 @@ public class HelperFullExport
     /**
      * Copies one file into the current zip entry. The zip stream is NOT
      * closed here (the caller closes the entry and the stream).
+     *
+     * While the file is copied, the ongoing notification is updated with
+     * the current file number, file name and how many bytes have been read.
+     * Updates are throttled to at most once per second.
+     *
+     * @return the number of source bytes read from this file
      */
-    private static void stream_file_into_zip(File f, ZipOutputStream zip_out) throws Exception
+    private static long stream_file_into_zip(File f, ZipOutputStream zip_out, Context c,
+                                             int file_index, int file_count,
+                                             long overall_bytes_before, long total_source_bytes) throws Exception
     {
         FileInputStream in = null;
+        long total_bytes = 0;
+        long next_notification_ms = 0;
+
         try
         {
             in = new FileInputStream(f);
             byte[] buffer = new byte[FULL_EXPORT_COPY_BUFFER_BYTES];
             int bytes_read;
+
+            update_export_file_notification(c, f.getName(), file_index, file_count,
+                                            0, overall_bytes_before, total_source_bytes);
+            next_notification_ms = System.currentTimeMillis() + FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
+
             while ((bytes_read = in.read(buffer)) != -1)
             {
                 zip_out.write(buffer, 0, bytes_read);
+                total_bytes += bytes_read;
+
+                long now_ms = System.currentTimeMillis();
+                if (now_ms >= next_notification_ms)
+                {
+                    update_export_file_notification(c, f.getName(), file_index, file_count,
+                                                    total_bytes, overall_bytes_before + total_bytes,
+                                                    total_source_bytes);
+                    next_notification_ms = now_ms + FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
+                }
             }
+
+            update_export_file_notification(c, f.getName(), file_index, file_count,
+                                            total_bytes, overall_bytes_before + total_bytes,
+                                            total_source_bytes);
+            return total_bytes;
         }
         finally
         {
@@ -357,6 +416,36 @@ public class HelperFullExport
                 }
             }
         }
+    }
+
+    /**
+     * Updates the ongoing export notification for one file.
+     * The progress bar is based on source bytes read across all files.
+     */
+    private static void update_export_file_notification(Context c, String file_name,
+                                                        int file_index, int file_count,
+                                                        long file_bytes_read, long overall_bytes_read,
+                                                        long total_source_bytes)
+    {
+        String text = c.getString(R.string.full_export_notification_exporting_text,
+                                  file_index, file_count, file_name,
+                                  Formatter.formatFileSize(c, file_bytes_read));
+
+        int progress_percent = -1;
+        if (total_source_bytes > 0)
+        {
+            progress_percent = (int) ((overall_bytes_read * 100L) / total_source_bytes);
+            if (progress_percent < 0)
+            {
+                progress_percent = 0;
+            }
+            if (progress_percent > 100)
+            {
+                progress_percent = 100;
+            }
+        }
+
+        update_ongoing_notification(c, text, progress_percent);
     }
 
     /**
@@ -518,11 +607,12 @@ public class HelperFullExport
             Notification notification = new NotificationCompat.Builder(c, FULL_EXPORT_NOTIFICATION_CHANNEL_ID)
                     .setSmallIcon(R.drawable.circle_manuallyoffline_notification)
                     .setContentTitle(c.getString(R.string.full_export_notification_running_title))
-                    .setContentText(c.getString(R.string.full_export_notification_running_text))
+                    .setContentText(c.getString(R.string.full_export_notification_preparing_text))
                     .setStyle(new NotificationCompat.BigTextStyle()
-                            .bigText(c.getString(R.string.full_export_notification_running_text)))
+                            .bigText(c.getString(R.string.full_export_notification_preparing_text)))
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
+                    .setProgress(0, 0, true)
                     .build();
             NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null)
@@ -532,6 +622,54 @@ public class HelperFullExport
         }
         catch (Exception e)
         {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Updates the ongoing export notification with an indeterminate progress bar.
+     */
+    private static void update_ongoing_notification(Context c, String text)
+    {
+        update_ongoing_notification(c, text, -1);
+    }
+
+    /**
+     * Updates the ongoing export notification.
+     *
+     * @param progress_percent 0..100 for a determinate progress bar,
+     *                         or -1 for an indeterminate progress bar
+     */
+    private static void update_ongoing_notification(Context c, String text, int progress_percent)
+    {
+        try
+        {
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(c, FULL_EXPORT_NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.circle_manuallyoffline_notification)
+                    .setContentTitle(c.getString(R.string.full_export_notification_running_title))
+                    .setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true);
+
+            if (progress_percent >= 0)
+            {
+                builder.setProgress(100, progress_percent, false);
+            }
+            else
+            {
+                builder.setProgress(0, 0, true);
+            }
+
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null)
+            {
+                nm.notify(FULL_EXPORT_NOTIFICATION_ID, builder.build());
+            }
+        }
+        catch (Exception e)
+        {
+            // A notification problem must never stop the export itself.
             e.printStackTrace();
         }
     }

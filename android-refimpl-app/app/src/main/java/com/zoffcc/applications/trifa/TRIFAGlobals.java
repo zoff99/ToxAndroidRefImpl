@@ -335,6 +335,8 @@ public class TRIFAGlobals
     public static final int FULL_EXPORT_NOTIFICATION_ID = 293821040;
     public static final int FULL_EXPORT_RESULT_NOTIFICATION_ID = 293821041;
     public static final String FULL_EXPORT_NOTIFICATION_CHANNEL_ID = "trifa_full_export";
+    // update the ongoing export notification at most once per this interval
+    public static final int FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS = 1000;
     // name of the settings file inside the export zip
     public static final String FULL_EXPORT_SETTINGS_FILENAME = "settings.json";
     public static final int FULL_EXPORT_SETTINGS_FORMAT_VERSION = 1;
