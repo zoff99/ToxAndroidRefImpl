@@ -330,6 +330,22 @@ public class TRIFAGlobals
     // thread time to reach the halted state before files are copied.
     public static final int HALT_TOX_THREAD_SLEEP_MS = 100;
 
+    // ---- full export (Maintenance screen) ----
+    // notification ids: unique values, different from all other notifications
+    public static final int FULL_EXPORT_NOTIFICATION_ID = 293821040;
+    public static final int FULL_EXPORT_RESULT_NOTIFICATION_ID = 293821041;
+    public static final String FULL_EXPORT_NOTIFICATION_CHANNEL_ID = "trifa_full_export";
+    // name of the settings file inside the export zip
+    public static final String FULL_EXPORT_SETTINGS_FILENAME = "settings.json";
+    public static final int FULL_EXPORT_SETTINGS_FORMAT_VERSION = 1;
+    // the zip file name is this prefix + timestamp + ".zip"
+    public static final String FULL_EXPORT_ZIP_NAME_PREFIX = "trifa_full_export_";
+    public static final String FULL_EXPORT_ZIP_MIME_TYPE = "application/zip";
+    // buffer size for copying the zip into the user-selected folder
+    public static final int FULL_EXPORT_COPY_BUFFER_BYTES = 8192;
+    // padding around the password input in the export password dialog
+    public static final int FULL_EXPORT_PASSWORD_DIALOG_PADDING_DP = 20;
+
     static int CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX = 10;
     static int CONFERENCE_CHAT_DRAWER_ICON_CORNER_RADIUS_IN_PX = 20;
 

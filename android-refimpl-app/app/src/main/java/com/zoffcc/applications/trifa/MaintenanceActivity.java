@@ -40,7 +40,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.util.Log;
 import android.view.View;
+import android.text.InputType;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -97,6 +100,7 @@ import static com.zoffcc.applications.trifa.BootstrapNodeEntryDB.insert_default_
 import static com.zoffcc.applications.trifa.BootstrapNodeEntryDB.insert_default_udp_nodes_into_db;
 import static com.zoffcc.applications.trifa.HelperGeneric.delete_vfs_file;
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
+import static com.zoffcc.applications.trifa.HelperGeneric.dp2px;
 import static com.zoffcc.applications.trifa.HelperGeneric.get_trifa_build_str;
 import static com.zoffcc.applications.trifa.HelperGeneric.import_toxsave_file_unsecure;
 import static com.zoffcc.applications.trifa.HelperGeneric.long_date_time_format_for_filename;
@@ -157,6 +161,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     Button button_export_encrypted_files;
     Button button_export_encrypted_chats;
     Button button_import_savedata;
+    Button button_full_export;
     Button button_report_issue;
     Button reveal_passwords;
     Button share_crash_report;
@@ -182,7 +187,9 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
 
     private static final int REQUEST_CODE_SAVEDATA_EXPORT = 4501;
     private static final int REQUEST_CODE_SAVEDATA_IMPORT = 4572;
+    private static final int REQUEST_CODE_FULL_EXPORT = 4503;
     private static final String PREFS_KEY_SAVEDATA_EXPORT = "savedata_export_dir";
+    private static final String PREFS_KEY_FULL_EXPORT = "full_export_dir";
 
     // Hold the active exporter instance so onActivityResult can forward the result to it
     @SuppressLint("StaticFieldLeak")
@@ -190,6 +197,11 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
 
     @SuppressLint("StaticFieldLeak")
     private static DocumentImporter importer = null;
+
+    // exporter instance for the "full export" button, so onActivityResult
+    // can forward the folder picker result to it
+    @SuppressLint("StaticFieldLeak")
+    private static DocumentExporter full_export_exporter = null;
 
     @SuppressLint("SetTextI18n")
     @Override
@@ -215,6 +227,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         button_export_encrypted_files = (Button) findViewById(R.id.button_export_encrypted_files);
         button_export_encrypted_chats = (Button) findViewById(R.id.button_export_encrypted_chats);
         button_import_savedata = (Button) findViewById(R.id.button_import_savedata);
+        button_full_export = (Button) findViewById(R.id.button_full_export);
         button_report_issue = (Button) findViewById(R.id.button_report_issue);
         reveal_passwords = (Button) findViewById(R.id.reveal_passwords);
         share_crash_report = (Button) findViewById(R.id.share_crash_report);
@@ -649,6 +662,36 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                         }
                     });
                     builder.setNegativeButton("Cancel", null);
+
+                    AlertDialog dialog = builder.create();
+                    dialog.show();
+                }
+                catch (Exception e)
+                {
+                    e.printStackTrace();
+                }
+            }
+        });
+
+        button_full_export.setOnClickListener(new View.OnClickListener()
+        {
+            @Override
+            public void onClick(View v)
+            {
+                try
+                {
+                    AlertDialog.Builder builder = new AlertDialog.Builder(this_context);
+                    builder.setTitle(R.string.full_export_confirm_title);
+                    builder.setMessage(R.string.full_export_confirm_message);
+
+                    builder.setPositiveButton(R.string.full_export_password_ok, new DialogInterface.OnClickListener()
+                    {
+                        public void onClick(DialogInterface dialog, int id)
+                        {
+                            ask_full_export_password(this_activity);
+                        }
+                    });
+                    builder.setNegativeButton(R.string.cancel, null);
 
                     AlertDialog dialog = builder.create();
                     dialog.show();
@@ -1618,6 +1661,80 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         super.onPause();
     }
 
+    /**
+     * Asks for an optional zip password before the full export.
+     * "Export" uses the entered password (empty means no password),
+     * "Skip password" always exports without a password.
+     */
+    private static void ask_full_export_password(final Activity activity)
+    {
+        try
+        {
+            final EditText password_input = new EditText(activity);
+            password_input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            password_input.setHint(R.string.full_export_password_hint);
+
+            // wrap the input field so it has some padding inside the dialog
+            LinearLayout wrapper = new LinearLayout(activity);
+            wrapper.setOrientation(LinearLayout.VERTICAL);
+            int padding = (int) dp2px(TRIFAGlobals.FULL_EXPORT_PASSWORD_DIALOG_PADDING_DP);
+            wrapper.setPadding(padding, padding, padding, padding);
+            wrapper.addView(password_input);
+
+            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+            builder.setTitle(R.string.full_export_password_title);
+            builder.setMessage(R.string.full_export_password_message);
+            builder.setView(wrapper);
+
+            builder.setPositiveButton(R.string.full_export_password_ok, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    String password = password_input.getText().toString();
+                    if (password.isEmpty())
+                    {
+                        password = null;
+                    }
+                    begin_full_export(activity, password);
+                }
+            });
+            builder.setNeutralButton(R.string.full_export_password_skip, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    begin_full_export(activity, null);
+                }
+            });
+            builder.setNegativeButton(R.string.cancel, null);
+
+            AlertDialog dialog = builder.create();
+            dialog.show();
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Creates the DocumentExporter for the full export (once) and starts it.
+     */
+    private static void begin_full_export(Activity activity, String password)
+    {
+        try
+        {
+            if (full_export_exporter == null)
+            {
+                full_export_exporter = new DocumentExporter(activity, PREFS_KEY_FULL_EXPORT, REQUEST_CODE_FULL_EXPORT);
+            }
+            HelperFullExport.start_full_export(activity, full_export_exporter, password);
+        }
+        catch (Exception e)
+        {
+            e.printStackTrace();
+        }
+    }
+
     public static void export_savedata_unsecure(final Activity activity) {
         final String fileName = "unsecure_export_savedata.tox";
         final String tempFilePath = SD_CARD_FILES_EXPORT_DIR + "/" + fileName;
@@ -2294,6 +2411,19 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                     importer.handleActivityResult(requestCode, resultCode, data);
                 }
                 catch(Exception ignored)
+                {
+                }
+            }
+        }
+        else if (requestCode == REQUEST_CODE_FULL_EXPORT)
+        {
+            if (full_export_exporter != null)
+            {
+                try
+                {
+                    full_export_exporter.handleActivityResult(requestCode, resultCode, data);
+                }
+                catch (Exception ignored)
                 {
                 }
             }

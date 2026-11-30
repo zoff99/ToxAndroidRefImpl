@@ -52,6 +52,13 @@ public class DocumentExporter {
         return hasUsableTree(treeUri);
     }
 
+    // The currently selected directory URI (or null when none is selected).
+    // Used by the full export to open a file manager in that directory.
+    public Uri getTreeUri()
+    {
+        return treeUri;
+    }
+
     /**
      * Ensures a writable directory is selected.
      * If already selected, runs onSuccess immediately on the UI thread.

@@ -1,5 +1,24 @@
 <resources>
     <string name="app_name" translatable="false">TRIfA</string>
+    <string name="layout___full_export">Full Export (all data as zip)</string>
+    <string name="full_export_confirm_title">Full Export</string>
+    <string name="full_export_confirm_message">Really want to fully export all data?\n\nThis exports the databases, the tox save files and all settings into one zip file. Tox is stopped while the export runs. This can take a long time.</string>
+    <string name="full_export_password_title">Export Password (optional)</string>
+    <string name="full_export_password_message">Protect the zip file with a password (AES-256), or skip to export without a password.</string>
+    <string name="full_export_password_hint">Password</string>
+    <string name="full_export_password_skip">Skip password</string>
+    <string name="full_export_password_ok">Export</string>
+    <string name="full_export_folder_error">Export cancelled: %1$s</string>
+    <string name="full_export_error_generic">Export failed: %1$s</string>
+    <string name="full_export_error_no_space">Not enough free disk space for the export</string>
+    <string name="full_export_error_saf_create">Could not create the zip file in the selected folder</string>
+    <string name="full_export_notification_channel">Full Export</string>
+    <string name="full_export_notification_running_title">TRIfA full export running</string>
+    <string name="full_export_notification_running_text">Exporting all data. Tox is stopped until the export finishes. This can take a long time.</string>
+    <string name="full_export_notification_success_title">Full export finished</string>
+    <string name="full_export_notification_success_text">Zip saved in folder: %1$s - tap to open the folder</string>
+    <string name="full_export_notification_error_title">Full export FAILED</string>
+    <string name="full_export_notification_error_text">The export was cancelled and partial files were removed. %1$s</string>
     <string name="main_search_hint">Search</string>
     <string name="main_search_open_desc">Search friends</string>
     <string name="main_search_close_desc">Close search</string>
