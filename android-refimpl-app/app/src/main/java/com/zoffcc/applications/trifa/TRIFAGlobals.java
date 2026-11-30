@@ -360,6 +360,13 @@ public class TRIFAGlobals
     public static final int FULL_IMPORT_BATTERY_TIMEOUT_MAX = 1440;
     public static final int FULL_IMPORT_MIC_GAIN_MAX = 100;
     public static final int FULL_IMPORT_NUMERIC_MAX = 1000000;
+    // notification shown after a full import finishes (success or failure)
+    public static final String FULL_IMPORT_NOTIFICATION_CHANNEL_ID = "trifa_full_import";
+    public static final int FULL_IMPORT_RESULT_NOTIFICATION_ID = 293821042;
+    // after a full import the process is exited and restarted via AlarmManager,
+    // because the database connection is closed and the old UI must not live on
+    public static final int FULL_IMPORT_RESTART_DELAY_MS = 500;
+    public static final int FULL_IMPORT_RESTART_REQUEST_CODE = 4574;
 
     static int CONFERENCE_CHAT_BG_CORNER_RADIUS_IN_PX = 10;
     static int CONFERENCE_CHAT_DRAWER_ICON_CORNER_RADIUS_IN_PX = 20;

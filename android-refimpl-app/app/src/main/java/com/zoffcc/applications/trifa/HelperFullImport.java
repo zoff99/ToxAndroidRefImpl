@@ -20,12 +20,20 @@
 package com.zoffcc.applications.trifa;
 
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
-import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Process;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.app.NotificationCompat;
 import androidx.preference.PreferenceManager;
 
 import com.google.gson.JsonArray;
@@ -67,7 +75,11 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MAX_MUTED_P
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MAX_SEARCH_FILTER_LENGTH;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MAX_STRING_LENGTH;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_MIC_GAIN_MAX;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_NOTIFICATION_CHANNEL_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_NUMERIC_MAX;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_RESTART_DELAY_MS;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_RESTART_REQUEST_CODE;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_RESULT_NOTIFICATION_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_STOP_TIMEOUT_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_WAIT_FOR_TOX_STOP_SLEEP_MS;
 import static com.zoffcc.applications.trifa.TrifaToxService.is_tox_started;
@@ -93,9 +105,13 @@ import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
  * then to actually restore the data. Only after the validation succeeds is
  * tox stopped and the data replaced.
  *
- * The restore uses the same blueprint as the old "import savedata" button:
- * stop tox, wait for the tox thread to end, replace the data, then restart
- * the app with System.exit(0).
+ * The restore stops tox, waits for the tox thread to end and replaces the
+ * data. Afterwards it shows a result notification, schedules a fresh app
+ * start with AlarmManager and exits the current process. The restart does
+ * not depend on an activity or dialog staying alive: committing the
+ * imported settings can change the dark-mode preference, which recreates
+ * activities and would destroy a success dialog before its OK button could
+ * restart the app.
  *
  * Diagnostics: every important step logs to the tag TRIFA.FullImport.
  * The logs intentionally do not contain passwords, database keys or
@@ -180,6 +196,9 @@ public class HelperFullImport
         ZipInputStream zip_restore = null;
         boolean tox_stopped = false;
         final long run_start_ms = System.currentTimeMillis();
+        // Use the application context for the final notification/restart, so
+        // it still works when the importing activity is recreated or destroyed.
+        final Context app_context = activity.getApplicationContext();
 
         FullImportLog.info("run begin: import_id=" + import_id +
                            " activity=" + FullImportLog.describe_activity(activity) +
@@ -386,7 +405,8 @@ public class HelperFullImport
             // ---------- 6. restart ----------
             FullImportLog.info("run success: import_id=" + import_id +
                                " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms));
-            show_success_dialog_and_restart(activity, import_id);
+            show_result_notification(app_context, true, null, import_id);
+            schedule_restart_and_exit(app_context, import_id, true);
         }
         catch (Exception e)
         {
@@ -396,7 +416,27 @@ public class HelperFullImport
                                 " exception=" + e.getClass().getName(), e);
             close_zip_stream(zip_check);
             close_zip_stream(zip_restore);
-            show_error_dialog(activity, e.getMessage(), tox_stopped, import_id);
+
+            if (tox_stopped)
+            {
+                // The running instance can not be used safely anymore: tox is
+                // stopped and the database connection was closed. Show the
+                // error as a notification and restart, just like the success
+                // path, so the closed-database state can not persist.
+                String error_text = e.getMessage();
+                if (error_text == null)
+                {
+                    error_text = "unknown error";
+                }
+                show_result_notification(app_context, false, error_text, import_id);
+                schedule_restart_and_exit(app_context, import_id, false);
+            }
+            else
+            {
+                // Nothing was replaced yet, so the running app is still
+                // usable and a normal error dialog is safe.
+                show_error_dialog(activity, e.getMessage(), import_id);
+            }
         }
         finally
         {
@@ -979,74 +1019,175 @@ public class HelperFullImport
     }
 
     /**
-     * Success dialog (on the UI thread). When the user presses OK the app
-     * exits, so it restarts with the imported data (same blueprint as the
-     * old savedata import).
+     * Creates the notification channel for the full import result
+     * (Android 8+). Low importance: no sound, no vibration, but it shows in
+     * the status bar.
      */
-    private static void show_success_dialog_and_restart(final Activity activity, final long import_id)
+    private static void ensure_notification_channel(Context c)
     {
-        FullImportLog.info("success dialog scheduling: import_id=" + import_id +
-                           " activity=" + FullImportLog.describe_activity(activity));
-
-        activity.runOnUiThread(new Runnable()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
         {
-            @Override
-            public void run()
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null)
             {
-                FullImportLog.info("success dialog UI begin: import_id=" + import_id +
-                                   " activity=" + FullImportLog.describe_activity(activity));
-                try
-                {
-                    AlertDialog.Builder builder = new AlertDialog.Builder(activity);
-                    builder.setTitle(R.string.full_import_success_title);
-                    builder.setMessage(R.string.full_import_success_message);
-                    builder.setCancelable(false);
-                    builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener()
-                    {
-                        public void onClick(DialogInterface dialog, int id)
-                        {
-                            FullImportLog.info("success dialog OK clicked: import_id=" + import_id);
-                            try
-                            {
-                                FullImportLog.info("System.exit(0) requested: import_id=" + import_id);
-                                System.exit(0);
-                            }
-                            catch (Exception e)
-                            {
-                                FullImportLog.error("System.exit(0) failed: import_id=" + import_id, e);
-                            }
-                        }
-                    });
-                    AlertDialog dialog = builder.create();
-                    dialog.show();
-                    FullImportLog.info("success dialog shown: import_id=" + import_id);
-                }
-                catch (Exception e)
-                {
-                    FullImportLog.error("success dialog failed: import_id=" + import_id, e);
-                    // can not show the dialog -> restart anyway, the data
-                    // was already imported successfully
-                    try
-                    {
-                        FullImportLog.info("fallback System.exit(0) requested: import_id=" + import_id);
-                        System.exit(0);
-                    }
-                    catch (Exception exit_error)
-                    {
-                        FullImportLog.error("fallback System.exit(0) failed: import_id=" + import_id, exit_error);
-                    }
-                }
+                FullImportLog.warn("ensure_notification_channel: NotificationManager is null");
+                return;
             }
-        });
+
+            NotificationChannel channel = new NotificationChannel(FULL_IMPORT_NOTIFICATION_CHANNEL_ID,
+                                                                  c.getString(R.string.full_import_notification_channel),
+                                                                  NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(channel);
+            FullImportLog.info("ensure_notification_channel complete");
+        }
     }
 
     /**
-     * Error dialog (on the UI thread). When tox was already stopped the
-     * user must restart the app manually, because the running instance
-     * has no active tox thread anymore.
+     * Shows the import result as a notification. A notification is used
+     * instead of a dialog because it survives activity recreation and
+     * process exit. If notifications are disabled or fail for any reason,
+     * the restart still happens: the notification is only informational.
      */
-    private static void show_error_dialog(final Activity activity, final String message, final boolean tox_stopped,
-                                          final long import_id)
+    private static void show_result_notification(Context c, boolean success, String error_text, long import_id)
+    {
+        FullImportLog.info("result notification begin: import_id=" + import_id +
+                           " success=" + success);
+
+        try
+        {
+            ensure_notification_channel(c);
+
+            final String title;
+            final String message;
+            final int icon;
+            if (success)
+            {
+                title = c.getString(R.string.full_import_success_title);
+                message = c.getString(R.string.full_import_success_message);
+                icon = R.drawable.circle_green_notification;
+            }
+            else
+            {
+                title = c.getString(R.string.full_import_error_title);
+                message = c.getString(R.string.full_import_notification_error_text, error_text);
+                icon = R.drawable.circle_red_notification;
+            }
+
+            Notification notification = new NotificationCompat.Builder(c, FULL_IMPORT_NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(icon)
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    .build();
+
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null)
+            {
+                FullImportLog.warn("result notification skipped: NotificationManager is null, import_id=" + import_id);
+                return;
+            }
+
+            nm.notify(FULL_IMPORT_RESULT_NOTIFICATION_ID, notification);
+            FullImportLog.info("result notification posted: import_id=" + import_id +
+                               " success=" + success);
+        }
+        catch (Exception e)
+        {
+            // Never let a notification problem prevent the restart.
+            FullImportLog.warn("result notification failed: import_id=" + import_id +
+                               " success=" + success, e);
+        }
+    }
+
+    /**
+     * Schedules a fresh start of the app and exits the current process.
+     *
+     * This is the same restart blueprint as CrashActivity: an AlarmManager
+     * PendingIntent starts StartMainActivityWrapper shortly after the process
+     * has exited. It does not need any activity, dialog or user click, so it
+     * is not broken by the activity recreation that the imported dark-mode
+     * setting can trigger.
+     *
+     * The exit happens even when scheduling the restart fails, because after
+     * a restore the current process must not keep running with a closed
+     * database connection.
+     */
+    private static void schedule_restart_and_exit(Context c, long import_id, boolean success)
+    {
+        FullImportLog.info("restart scheduling begin: import_id=" + import_id +
+                           " success=" + success +
+                           " delay_ms=" + FULL_IMPORT_RESTART_DELAY_MS);
+
+        boolean restart_scheduled = false;
+        try
+        {
+            Intent restart_intent = new Intent(c, StartMainActivityWrapper.class);
+            restart_intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+
+            int pending_intent_flags = PendingIntent.FLAG_CANCEL_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+            {
+                pending_intent_flags = pending_intent_flags | PendingIntent.FLAG_IMMUTABLE;
+            }
+
+            PendingIntent restart_pending_intent = PendingIntent.getActivity(c, FULL_IMPORT_RESTART_REQUEST_CODE,
+                                                                             restart_intent, pending_intent_flags);
+            AlarmManager alarm_manager = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            if (alarm_manager == null)
+            {
+                throw new Exception("AlarmManager is null");
+            }
+
+            long restart_at_ms = System.currentTimeMillis() + FULL_IMPORT_RESTART_DELAY_MS;
+            // Inexact set() is intentional: it does not need the exact-alarm
+            // permission and the app is in the foreground while importing.
+            alarm_manager.set(AlarmManager.RTC, restart_at_ms, restart_pending_intent);
+            restart_scheduled = true;
+            FullImportLog.info("restart scheduled: import_id=" + import_id +
+                               " success=" + success +
+                               " restart_at_ms=" + restart_at_ms);
+        }
+        catch (Exception e)
+        {
+            FullImportLog.error("restart scheduling failed: import_id=" + import_id +
+                                " success=" + success, e);
+        }
+        finally
+        {
+            FullImportLog.info("process exit requested: import_id=" + import_id +
+                               " success=" + success +
+                               " restart_scheduled=" + restart_scheduled);
+            try
+            {
+                System.exit(0);
+            }
+            catch (Exception e)
+            {
+                FullImportLog.error("System.exit(0) failed: import_id=" + import_id, e);
+            }
+
+            // Fallback for the rare case that System.exit() is blocked.
+            try
+            {
+                FullImportLog.info("Process.killProcess fallback requested: import_id=" + import_id);
+                Process.killProcess(Process.myPid());
+            }
+            catch (Exception e)
+            {
+                FullImportLog.error("Process.killProcess failed: import_id=" + import_id, e);
+            }
+        }
+    }
+
+    /**
+     * Error dialog (on the UI thread), used only when the import failed
+     * before tox was stopped. In that case no data was replaced yet and the
+     * running app is still usable. Failures after tox was stopped use a
+     * notification plus automatic restart instead.
+     */
+    private static void show_error_dialog(final Activity activity, final String message, final long import_id)
     {
         final String error_text;
         if (message == null)
@@ -1059,7 +1200,6 @@ public class HelperFullImport
         }
 
         FullImportLog.error("error dialog scheduling: import_id=" + import_id +
-                            " tox_stopped=" + tox_stopped +
                             " activity=" + FullImportLog.describe_activity(activity) +
                             " message=" + error_text);
 
@@ -1073,10 +1213,6 @@ public class HelperFullImport
                 try
                 {
                     String full_message = activity.getString(R.string.full_import_error_generic, error_text);
-                    if (tox_stopped)
-                    {
-                        full_message = full_message + activity.getString(R.string.full_import_error_restart_hint);
-                    }
                     AlertDialog.Builder builder = new AlertDialog.Builder(activity);
                     builder.setTitle(R.string.full_import_error_title);
                     builder.setMessage(full_message);

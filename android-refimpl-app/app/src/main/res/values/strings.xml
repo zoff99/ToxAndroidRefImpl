@@ -16,9 +16,10 @@
     <string name="full_import_error_encrypted">The zip file is password protected. Please enter the password.</string>
     <string name="full_import_error_invalid">The zip file is not a valid TRIfA full export (required files are missing).</string>
     <string name="full_import_error_title">Full Import FAILED</string>
-    <string name="full_import_error_restart_hint">\n\nTox was already stopped. Please restart TRIfA manually.</string>
     <string name="full_import_success_title">Full Import OK</string>
     <string name="full_import_success_message">All data was imported. TRIfA will now restart.</string>
+    <string name="full_import_notification_channel">Full Import</string>
+    <string name="full_import_notification_error_text">Import failed: %1$s\n\nTRIfA is restarting.</string>
     <string name="full_export_confirm_title">Full Export</string>
     <string name="full_export_confirm_message">Really want to fully export all data?\n\nThis exports the databases, the tox save files and all settings into one zip file. Tox is stopped while the export runs. This can take a long time.</string>
     <string name="full_export_password_title">Export Password (optional)</string>
