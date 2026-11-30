@@ -217,6 +217,10 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_maintenance);
 
+        FullImportLog.info("MaintenanceActivity.onCreate: activity=" + FullImportLog.describe_activity(this) +
+                           " saved_instance_state_present=" + (savedInstanceState != null) +
+                           " full_import_importer=" + FullImportLog.object_id(full_import_importer));
+
         button_clear_glide_cache = (Button) findViewById(R.id.button_clear_glide_cache);
         button_set_app_language = (Button) findViewById(R.id.button_set_app_language);
         button_sql_vacuum = (Button) findViewById(R.id.button_sql_vacuum);
@@ -686,6 +690,9 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             @Override
             public void onClick(View v)
             {
+                FullImportLog.info("button_full_import clicked: activity=" +
+                                   FullImportLog.describe_activity(this_activity));
+
                 try
                 {
                     AlertDialog.Builder builder = new AlertDialog.Builder(this_context);
@@ -697,17 +704,41 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                     {
                         public void onClick(DialogInterface dialog, int id)
                         {
+                            FullImportLog.info("first import warning accepted");
                             confirm_full_import_again(this_activity);
                         }
                     });
-                    builder.setNegativeButton(R.string.cancel, null);
+                    builder.setNegativeButton(R.string.cancel, new DialogInterface.OnClickListener()
+                    {
+                        public void onClick(DialogInterface dialog, int id)
+                        {
+                            FullImportLog.info("first import warning cancelled");
+                        }
+                    });
 
                     AlertDialog dialog = builder.create();
+                    dialog.setOnCancelListener(new DialogInterface.OnCancelListener()
+                    {
+                        @Override
+                        public void onCancel(DialogInterface dialog)
+                        {
+                            FullImportLog.info("first import warning dialog cancelled");
+                        }
+                    });
+                    dialog.setOnDismissListener(new DialogInterface.OnDismissListener()
+                    {
+                        @Override
+                        public void onDismiss(DialogInterface dialog)
+                        {
+                            FullImportLog.info("first import warning dialog dismissed");
+                        }
+                    });
                     dialog.show();
+                    FullImportLog.info("first import warning dialog shown");
                 }
                 catch (Exception e)
                 {
-                    e.printStackTrace();
+                    FullImportLog.error("first import warning dialog failed", e);
                 }
             }
         });
@@ -1669,6 +1700,10 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     @Override
     public void onPause()
     {
+        FullImportLog.info("MaintenanceActivity.onPause: activity=" + FullImportLog.describe_activity(this) +
+                           " full_import_importer=" + FullImportLog.object_id(full_import_importer) +
+                           " changing_configurations=" + isChangingConfigurations());
+
         button_test_ringtone_start = true;
         try
         {
@@ -1700,12 +1735,39 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         super.onPause();
     }
 
+    @Override
+    public void onResume()
+    {
+        super.onResume();
+        log_full_import_state("MaintenanceActivity.onResume", this);
+    }
+
+    @Override
+    public void onDestroy()
+    {
+        log_full_import_state("MaintenanceActivity.onDestroy", this);
+        super.onDestroy();
+    }
+
+    /**
+     * Logs the activity instance and the static full-import picker instance.
+     * This makes it visible when the picker result comes back to a different
+     * activity instance than the one that started the picker.
+     */
+    private static void log_full_import_state(String where, Activity activity)
+    {
+        FullImportLog.info(where + ": activity=" + FullImportLog.describe_activity(activity) +
+                           " full_import_importer=" + FullImportLog.object_id(full_import_importer));
+    }
+
     /**
      * Second confirmation for the full import, with the big red warning
      * icon again. Only after this dialog the file picker is opened.
      */
     private static void confirm_full_import_again(final Activity activity)
     {
+        FullImportLog.info("second import warning begin: activity=" + FullImportLog.describe_activity(activity));
+
         try
         {
             AlertDialog.Builder builder = new AlertDialog.Builder(activity);
@@ -1717,17 +1779,41 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             {
                 public void onClick(DialogInterface dialog, int id)
                 {
+                    FullImportLog.info("second import warning accepted");
                     pick_full_import_file(activity);
                 }
             });
-            builder.setNegativeButton(R.string.cancel, null);
+            builder.setNegativeButton(R.string.cancel, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    FullImportLog.info("second import warning cancelled");
+                }
+            });
 
             AlertDialog dialog = builder.create();
+            dialog.setOnCancelListener(new DialogInterface.OnCancelListener()
+            {
+                @Override
+                public void onCancel(DialogInterface dialog)
+                {
+                    FullImportLog.info("second import warning dialog cancelled");
+                }
+            });
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener()
+            {
+                @Override
+                public void onDismiss(DialogInterface dialog)
+                {
+                    FullImportLog.info("second import warning dialog dismissed");
+                }
+            });
             dialog.show();
+            FullImportLog.info("second import warning dialog shown");
         }
         catch (Exception e)
         {
-            e.printStackTrace();
+            FullImportLog.error("second import warning dialog failed", e);
         }
     }
 
@@ -1737,11 +1823,23 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
      */
     private static void pick_full_import_file(final Activity activity)
     {
+        FullImportLog.info("pick_full_import_file begin: activity=" + FullImportLog.describe_activity(activity) +
+                           " request_code=" + REQUEST_CODE_FULL_IMPORT +
+                           " mime_type=" + TRIFAGlobals.FULL_EXPORT_ZIP_MIME_TYPE +
+                           " existing_importer=" + FullImportLog.object_id(full_import_importer));
+
         try
         {
             if (full_import_importer == null)
             {
                 full_import_importer = new DocumentImporter(activity, REQUEST_CODE_FULL_IMPORT);
+                FullImportLog.info("pick_full_import_file created importer=" +
+                                   FullImportLog.object_id(full_import_importer));
+            }
+            else
+            {
+                FullImportLog.info("pick_full_import_file reusing importer=" +
+                                   FullImportLog.object_id(full_import_importer));
             }
 
             // pick the zip and get its Uri directly. The file is NOT copied
@@ -1752,20 +1850,28 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                                                  @Override
                                                  public void onUriPicked(Uri uri)
                                                  {
+                                                     FullImportLog.info("picker callback onUriPicked: activity=" +
+                                                                        FullImportLog.describe_activity(activity) +
+                                                                        " zip_uri=" + FullImportLog.describe_uri(uri));
                                                      ask_full_import_password(activity, uri);
                                                  }
 
                                                  @Override
                                                  public void onError(String message)
                                                  {
+                                                     FullImportLog.warn("picker callback onError: activity=" +
+                                                                        FullImportLog.describe_activity(activity) +
+                                                                        " message=" + message);
                                                      display_toast(activity.getString(R.string.full_import_error_generic,
                                                                                       message), false, 800);
                                                  }
                                              });
+
+            FullImportLog.info("pick_full_import_file picker launch returned");
         }
         catch (Exception e)
         {
-            e.printStackTrace();
+            FullImportLog.error("pick_full_import_file failed", e);
         }
     }
 
@@ -1776,6 +1882,9 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
      */
     private static void ask_full_import_password(final Activity activity, final Uri zip_uri)
     {
+        FullImportLog.info("ask_full_import_password begin: activity=" + FullImportLog.describe_activity(activity) +
+                           " zip_uri=" + FullImportLog.describe_uri(zip_uri));
+
         try
         {
             final EditText password_input = new EditText(activity);
@@ -1803,6 +1912,8 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                     {
                         password = null;
                     }
+
+                    FullImportLog.info("password dialog import clicked: password_provided=" + (password != null));
                     HelperFullImport.start_full_import(activity, zip_uri, password);
                 }
             });
@@ -1810,17 +1921,41 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             {
                 public void onClick(DialogInterface dialog, int id)
                 {
+                    FullImportLog.info("password dialog skip clicked: password_provided=false");
                     HelperFullImport.start_full_import(activity, zip_uri, null);
                 }
             });
-            builder.setNegativeButton(R.string.cancel, null);
+            builder.setNegativeButton(R.string.cancel, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    FullImportLog.info("password dialog cancelled");
+                }
+            });
 
             AlertDialog dialog = builder.create();
+            dialog.setOnCancelListener(new DialogInterface.OnCancelListener()
+            {
+                @Override
+                public void onCancel(DialogInterface dialog)
+                {
+                    FullImportLog.info("password dialog cancelled");
+                }
+            });
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener()
+            {
+                @Override
+                public void onDismiss(DialogInterface dialog)
+                {
+                    FullImportLog.info("password dialog dismissed");
+                }
+            });
             dialog.show();
+            FullImportLog.info("password dialog shown");
         }
         catch (Exception e)
         {
-            e.printStackTrace();
+            FullImportLog.error("ask_full_import_password failed", e);
         }
     }
 
@@ -2435,6 +2570,16 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     {
         super.onActivityResult(requestCode, resultCode, data);
 
+        if (requestCode == REQUEST_CODE_FULL_IMPORT)
+        {
+            FullImportLog.info("MaintenanceActivity.onActivityResult full import: activity=" +
+                               FullImportLog.describe_activity(this) +
+                               " request_code=" + requestCode +
+                               " result_code=" + resultCode +
+                               " data_present=" + (data != null) +
+                               " full_import_importer=" + FullImportLog.object_id(full_import_importer));
+        }
+
         if (requestCode == SelectLanguageActivity_ID)
         {
             if (resultCode == RESULT_OK)
@@ -2597,11 +2742,18 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             {
                 try
                 {
-                    full_import_importer.handleActivityResult(requestCode, resultCode, data);
+                    boolean handled = full_import_importer.handleActivityResult(requestCode, resultCode, data);
+                    FullImportLog.info("MaintenanceActivity.onActivityResult full import handled=" + handled +
+                                       " importer=" + FullImportLog.object_id(full_import_importer));
                 }
-                catch (Exception ignored)
+                catch (Exception e)
                 {
+                    FullImportLog.error("MaintenanceActivity.onActivityResult full import failed", e);
                 }
+            }
+            else
+            {
+                FullImportLog.warn("MaintenanceActivity.onActivityResult full import: importer is null");
             }
         }
     }

@@ -88,20 +88,38 @@ public class DocumentImporter {
      */
     public void pickFileUri(String mimeType, UriPickCallback callback)
     {
+        FullImportLog.info("DocumentImporter.pickFileUri begin: importer=" + FullImportLog.object_id(this) +
+                           " activity=" + FullImportLog.describe_activity(activity) +
+                           " request_code=" + requestCode +
+                           " mime_type=" + mimeType +
+                           " callback=" + FullImportLog.object_id(callback) +
+                           " previous_uri_callback=" + FullImportLog.object_id(pendingUriCallback) +
+                           " pending_copy_action=" + pendingAction);
+
         pendingUriCallback = callback;
         try
         {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType((mimeType != null && !mimeType.isEmpty()) ? mimeType : "*/*");
+
+            FullImportLog.info("DocumentImporter.pickFileUri launching picker: request_code=" + requestCode +
+                               " intent_type=" + intent.getType());
             activity.startActivityForResult(intent, requestCode);
+            FullImportLog.info("DocumentImporter.pickFileUri startActivityForResult returned: request_code=" +
+                               requestCode);
         }
         catch (Exception e)
         {
+            FullImportLog.error("DocumentImporter.pickFileUri failed: request_code=" + requestCode, e);
             pendingUriCallback = null;
             if (callback != null)
             {
                 callback.onError("Could not open file picker: " + e.getMessage());
+            }
+            else
+            {
+                FullImportLog.warn("DocumentImporter.pickFileUri failed and callback is null");
             }
         }
     }
@@ -111,7 +129,19 @@ public class DocumentImporter {
      * @return true if the request code matched and was handled by this importer.
      */
     public boolean handleActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode != this.requestCode) {
+        FullImportLog.info("DocumentImporter.handleActivityResult: importer=" + FullImportLog.object_id(this) +
+                           " activity=" + FullImportLog.describe_activity(activity) +
+                           " request_code=" + requestCode +
+                           " expected_request_code=" + this.requestCode +
+                           " result_code=" + resultCode +
+                           " data_present=" + (data != null) +
+                           " intent_flags=" + (data == null ? "null" : "0x" + Integer.toHexString(data.getFlags())) +
+                           " uri_callback=" + FullImportLog.object_id(pendingUriCallback) +
+                           " pending_copy_action=" + pendingAction);
+
+        if (requestCode != this.requestCode)
+        {
+            FullImportLog.info("DocumentImporter.handleActivityResult request code mismatch");
             return false;
         }
 
@@ -123,31 +153,63 @@ public class DocumentImporter {
             pendingUriCallback = null;
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null)
             {
-                mainHandler.post(new Runnable()
+                FullImportLog.warn("DocumentImporter URI pick cancelled or invalid: result_code=" + resultCode +
+                                   " data_present=" + (data != null) +
+                                   " uri_present=" + (data != null && data.getData() != null));
+
+                boolean posted = mainHandler.post(new Runnable()
                 {
                     @Override
                     public void run()
                     {
-                        callback.onError("File selection cancelled");
+                        FullImportLog.info("DocumentImporter invoking onError callback: callback=" +
+                                           FullImportLog.object_id(callback));
+                        try
+                        {
+                            callback.onError("File selection cancelled");
+                        }
+                        catch (RuntimeException e)
+                        {
+                            FullImportLog.error("DocumentImporter onError callback threw", e);
+                            throw e;
+                        }
                     }
                 });
+                FullImportLog.info("DocumentImporter onError callback posted=" + posted);
             }
             else
             {
                 final Uri picked_uri = data.getData();
-                mainHandler.post(new Runnable()
+                FullImportLog.info("DocumentImporter URI pick succeeded: zip_uri=" +
+                                   FullImportLog.describe_uri(picked_uri));
+
+                boolean posted = mainHandler.post(new Runnable()
                 {
                     @Override
                     public void run()
                     {
-                        callback.onUriPicked(picked_uri);
+                        FullImportLog.info("DocumentImporter invoking onUriPicked callback: callback=" +
+                                           FullImportLog.object_id(callback) +
+                                           " zip_uri=" + FullImportLog.describe_uri(picked_uri));
+                        try
+                        {
+                            callback.onUriPicked(picked_uri);
+                        }
+                        catch (RuntimeException e)
+                        {
+                            FullImportLog.error("DocumentImporter onUriPicked callback threw", e);
+                            throw e;
+                        }
                     }
                 });
+                FullImportLog.info("DocumentImporter onUriPicked callback posted=" + posted);
             }
             return true;
         }
 
-        if (!pendingAction) {
+        if (!pendingAction)
+        {
+            FullImportLog.warn("DocumentImporter.handleActivityResult has no pending URI callback and no pending copy action");
             return false;
         }
 

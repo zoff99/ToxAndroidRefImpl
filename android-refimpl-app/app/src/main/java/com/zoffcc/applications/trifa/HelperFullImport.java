@@ -46,6 +46,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static com.zoffcc.applications.trifa.HelperGeneric.display_toast;
 import static com.zoffcc.applications.trifa.HelperGeneric.vfs__unmount;
@@ -95,10 +96,21 @@ import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
  * The restore uses the same blueprint as the old "import savedata" button:
  * stop tox, wait for the tox thread to end, replace the data, then restart
  * the app with System.exit(0).
+ *
+ * Diagnostics: every important step logs to the tag TRIFA.FullImport.
+ * The logs intentionally do not contain passwords, database keys or
+ * setting values.
  */
 public class HelperFullImport
 {
-    private static final String TAG = "TRIFA.HelperFullImport";
+    // Used only to correlate log lines belonging to one import attempt.
+    private static final AtomicLong IMPORT_COUNTER = new AtomicLong(0);
+
+    // Log long-running copy/discard progress at most every 64 MiB.
+    private static final long PROGRESS_LOG_INTERVAL_BYTES = 64L * 1024L * 1024L;
+
+    // Log the tox-stop wait state at most once per second.
+    private static final long TOX_STOP_LOG_INTERVAL_MS = 1000;
 
     /**
      * Entry point, called from MaintenanceActivity after the user picked
@@ -111,86 +123,199 @@ public class HelperFullImport
      */
     public static void start_full_import(final Activity activity, final Uri zip_uri, final String password)
     {
+        final long import_id = IMPORT_COUNTER.incrementAndGet();
+
+        FullImportLog.info("start_full_import: import_id=" + import_id +
+                           " activity=" + FullImportLog.describe_activity(activity) +
+                           " zip_uri=" + FullImportLog.describe_uri(zip_uri) +
+                           " password_provided=" + (password != null));
+
         Thread import_thread = new Thread(new Runnable()
         {
             @Override
             public void run()
             {
-                run_full_import(activity, zip_uri, password);
+                FullImportLog.info("worker begin: import_id=" + import_id);
+                try
+                {
+                    run_full_import(activity, zip_uri, password, import_id);
+                }
+                catch (RuntimeException e)
+                {
+                    FullImportLog.error("worker crashed: import_id=" + import_id, e);
+                    throw e;
+                }
+                catch (Error e)
+                {
+                    FullImportLog.error("worker crashed with error: import_id=" + import_id, e);
+                    throw e;
+                }
+                finally
+                {
+                    FullImportLog.info("worker end: import_id=" + import_id);
+                }
             }
         });
-        import_thread.setName("full_import");
-        import_thread.start();
+        import_thread.setName("full_import_" + import_id);
+
+        try
+        {
+            import_thread.start();
+            FullImportLog.info("worker started: import_id=" + import_id +
+                               " thread_name=" + import_thread.getName());
+        }
+        catch (RuntimeException e)
+        {
+            FullImportLog.error("worker start failed: import_id=" + import_id, e);
+            throw e;
+        }
     }
 
     /**
      * The actual import. Runs on a background thread.
      */
-    private static void run_full_import(Activity activity, Uri zip_uri, String password)
+    private static void run_full_import(Activity activity, Uri zip_uri, String password, long import_id)
     {
         ZipInputStream zip_check = null;
         ZipInputStream zip_restore = null;
         boolean tox_stopped = false;
+        final long run_start_ms = System.currentTimeMillis();
+
+        FullImportLog.info("run begin: import_id=" + import_id +
+                           " activity=" + FullImportLog.describe_activity(activity) +
+                           " zip_uri=" + FullImportLog.describe_uri(zip_uri) +
+                           " password_provided=" + (password != null) +
+                           " is_tox_started=" + is_tox_started +
+                           " stop_tox_fg_done=" + stop_tox_fg_done +
+                           " tox_service_present=" + (MainActivity.tox_service_fg != null) +
+                           " halt_tox_thread=" + MainActivity.HALT_TOX_THREAD);
 
         try
         {
             // ---------- 1. validation pass: read the zip, change nothing ----------
+            FullImportLog.info("validation begin: import_id=" + import_id);
             Set<String> entry_names = new HashSet<>();
             String settings_json = null;
+            int entry_count = 0;
+            int directory_count = 0;
 
             zip_check = open_zip_stream(activity, zip_uri, password);
             LocalFileHeader header;
             while ((header = zip_check.getNextEntry()) != null)
             {
+                entry_count++;
+                String name = header.getFileName();
+                String safe_name = FullImportLog.entry_name(name);
+
+                FullImportLog.info("validation entry: import_id=" + import_id +
+                                   " index=" + entry_count +
+                                   " name=" + safe_name +
+                                   " directory=" + header.isDirectory() +
+                                   " encrypted=" + header.isEncrypted() +
+                                   " compression=" + header.getCompressionMethod() +
+                                   " uncompressed_bytes=" + header.getUncompressedSize() +
+                                   " compressed_bytes=" + header.getCompressedSize());
+
                 if (header.isDirectory())
                 {
+                    directory_count++;
+                    FullImportLog.info("validation directory skipped: import_id=" + import_id +
+                                       " name=" + safe_name);
                     continue;
                 }
-                String name = header.getFileName();
+
                 entry_names.add(name);
                 if (FULL_EXPORT_SETTINGS_FILENAME.equals(name))
                 {
                     // the settings file is small -> read it fully into memory
                     settings_json = read_entry_to_string(zip_check);
+                    FullImportLog.info("validation settings read: import_id=" + import_id +
+                                       " chars=" + (settings_json == null ? -1 : settings_json.length()));
                 }
                 else
                 {
                     // skip the data of every other entry (just read past it)
-                    discard_entry(zip_check);
+                    long discarded_bytes = discard_entry(zip_check, safe_name);
+                    FullImportLog.info("validation entry discarded: import_id=" + import_id +
+                                       " name=" + safe_name +
+                                       " bytes=" + discarded_bytes);
                 }
             }
             close_zip_stream(zip_check);
             zip_check = null;
 
+            FullImportLog.info("validation entries complete: import_id=" + import_id +
+                               " entries=" + entry_count +
+                               " directories=" + directory_count +
+                               " unique_file_names=" + entry_names.size());
+
             // all required entries must be present in the zip
-            if ((!entry_names.contains(MAIN_DB_NAME)) || (!entry_names.contains(MAIN_VFS_NAME)) ||
-                (!entry_names.contains("savedata.tox")) || (!entry_names.contains(FULL_EXPORT_SETTINGS_FILENAME)) ||
+            boolean has_main_db = entry_names.contains(MAIN_DB_NAME);
+            boolean has_files_db = entry_names.contains(MAIN_VFS_NAME);
+            boolean has_savedata = entry_names.contains("savedata.tox");
+            boolean has_settings = entry_names.contains(FULL_EXPORT_SETTINGS_FILENAME);
+
+            FullImportLog.info("validation required entries: import_id=" + import_id +
+                               " main_db=" + has_main_db +
+                               " files_db=" + has_files_db +
+                               " savedata=" + has_savedata +
+                               " settings=" + has_settings +
+                               " settings_json_read=" + (settings_json != null));
+
+            if ((!has_main_db) || (!has_files_db) || (!has_savedata) || (!has_settings) ||
                 (settings_json == null))
             {
+                FullImportLog.error("validation failed: required entry missing, import_id=" + import_id);
                 throw new Exception(activity.getString(R.string.full_import_error_invalid));
             }
 
             // sanity check every setting before anything is touched
             ArrayList<JsonObject> checked_settings = parse_and_check_settings(activity, settings_json);
+            FullImportLog.info("validation complete: import_id=" + import_id +
+                               " accepted_settings=" + checked_settings.size() +
+                               " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms));
 
             // ---------- 2. open the zip again for the restore pass ----------
             // opened BEFORE stopping tox, so a provider problem here does not
             // leave the app with a stopped tox thread
+            FullImportLog.info("restore stream open begin: import_id=" + import_id);
             zip_restore = open_zip_stream(activity, zip_uri, password);
+            FullImportLog.info("restore stream open complete: import_id=" + import_id);
 
             // ---------- 3. stop tox (blueprint: import_toxsave_file_unsecure) ----------
+            FullImportLog.info("tox stop begin: import_id=" + import_id +
+                               " is_tox_started=" + is_tox_started +
+                               " stop_tox_fg_done=" + stop_tox_fg_done +
+                               " tox_service_present=" + (MainActivity.tox_service_fg != null) +
+                               " halt_tox_thread=" + MainActivity.HALT_TOX_THREAD);
             global_stop_tox();
+            FullImportLog.info("global_stop_tox returned: import_id=" + import_id +
+                               " is_tox_started=" + is_tox_started +
+                               " stop_tox_fg_done=" + stop_tox_fg_done);
             wait_for_tox_stop();
             tox_stopped = true;
+            FullImportLog.info("tox stop complete: import_id=" + import_id +
+                               " is_tox_started=" + is_tox_started +
+                               " stop_tox_fg_done=" + stop_tox_fg_done);
 
             // close the database connection and unmount the encrypted file
             // database, so the files can be safely overwritten
+            FullImportLog.info("OrmaDatabase.shutdown begin: import_id=" + import_id);
             OrmaDatabase.shutdown();
+            FullImportLog.info("OrmaDatabase.shutdown complete: import_id=" + import_id);
+
+            FullImportLog.info("vfs__unmount begin: import_id=" + import_id);
             vfs__unmount();
+            FullImportLog.info("vfs__unmount complete: import_id=" + import_id);
 
             // ---------- 4. restore the data files ----------
             String dbs_dir = activity.getDir("dbs", Context.MODE_PRIVATE).getAbsolutePath();
             String vfs_dir = activity.getDir("vfs", Context.MODE_PRIVATE).getAbsolutePath();
+
+            FullImportLog.info("restore destinations: import_id=" + import_id +
+                               " dbs_dir=" + dbs_dir +
+                               " vfs_dir=" + vfs_dir +
+                               " files_dir=" + app_files_directory);
 
             // delete the OLD -shm/-wal side files and the old intermediate tox
             // save first: they belong to the OLD data and would corrupt the
@@ -203,38 +328,81 @@ public class HelperFullImport
             delete_quietly(new File(app_files_directory + "/" + "savedata.tox.mid.save"));
 
             // stream every entry straight into its final location
+            int restore_entry_count = 0;
+            int restored_file_count = 0;
+            int skipped_file_count = 0;
             while ((header = zip_restore.getNextEntry()) != null)
             {
+                restore_entry_count++;
+                String name = header.getFileName();
+                String safe_name = FullImportLog.entry_name(name);
+
+                FullImportLog.info("restore entry: import_id=" + import_id +
+                                   " index=" + restore_entry_count +
+                                   " name=" + safe_name +
+                                   " directory=" + header.isDirectory() +
+                                   " encrypted=" + header.isEncrypted() +
+                                   " uncompressed_bytes=" + header.getUncompressedSize());
+
                 if (header.isDirectory())
                 {
+                    FullImportLog.info("restore directory skipped: import_id=" + import_id +
+                                       " name=" + safe_name);
                     continue;
                 }
-                String name = header.getFileName();
+
                 String dest_dir = dest_dir_for_entry(name, dbs_dir, vfs_dir);
                 if (dest_dir == null)
                 {
                     // settings.json (already handled) or an unknown file -> skip
-                    discard_entry(zip_restore);
+                    skipped_file_count++;
+                    FullImportLog.info("restore entry skipped: import_id=" + import_id +
+                                       " name=" + safe_name);
+                    long discarded_bytes = discard_entry(zip_restore, safe_name);
+                    FullImportLog.info("restore entry discarded: import_id=" + import_id +
+                                       " name=" + safe_name +
+                                       " bytes=" + discarded_bytes);
                     continue;
                 }
+
                 File dest_file = new File(dest_dir + "/" + name);
                 stream_entry_to_file(zip_restore, dest_file);
+                restored_file_count++;
+                FullImportLog.info("restore entry complete: import_id=" + import_id +
+                                   " name=" + safe_name +
+                                   " destination_bytes=" + dest_file.length());
             }
             close_zip_stream(zip_restore);
             zip_restore = null;
+
+            FullImportLog.info("restore files complete: import_id=" + import_id +
+                               " entries=" + restore_entry_count +
+                               " restored_files=" + restored_file_count +
+                               " skipped_files=" + skipped_file_count);
 
             // ---------- 5. restore the settings ----------
             apply_settings(activity, checked_settings);
 
             // ---------- 6. restart ----------
-            show_success_dialog_and_restart(activity);
+            FullImportLog.info("run success: import_id=" + import_id +
+                               " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms));
+            show_success_dialog_and_restart(activity, import_id);
         }
         catch (Exception e)
         {
-            e.printStackTrace();
+            FullImportLog.error("run failed: import_id=" + import_id +
+                                " tox_stopped=" + tox_stopped +
+                                " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms) +
+                                " exception=" + e.getClass().getName(), e);
             close_zip_stream(zip_check);
             close_zip_stream(zip_restore);
-            show_error_dialog(activity, e.getMessage(), tox_stopped);
+            show_error_dialog(activity, e.getMessage(), tox_stopped, import_id);
+        }
+        finally
+        {
+            FullImportLog.info("run end: import_id=" + import_id +
+                               " tox_stopped=" + tox_stopped +
+                               " elapsed_ms=" + (System.currentTimeMillis() - run_start_ms));
         }
     }
 
@@ -245,16 +413,37 @@ public class HelperFullImport
      */
     private static ZipInputStream open_zip_stream(Activity activity, Uri zip_uri, String password) throws Exception
     {
+        FullImportLog.info("open_zip_stream begin: zip_uri=" + FullImportLog.describe_uri(zip_uri) +
+                           " password_provided=" + (password != null));
+
+        String mime_type = null;
+        try
+        {
+            mime_type = activity.getContentResolver().getType(zip_uri);
+        }
+        catch (Exception e)
+        {
+            FullImportLog.warn("open_zip_stream could not query MIME type", e);
+        }
+        FullImportLog.info("open_zip_stream MIME type=" + mime_type);
+
         InputStream in = activity.getContentResolver().openInputStream(zip_uri);
         if (in == null)
         {
+            FullImportLog.error("open_zip_stream failed: ContentResolver.openInputStream returned null");
             throw new Exception("could not open the selected zip file");
         }
+
+        FullImportLog.info("open_zip_stream input stream opened: class=" + in.getClass().getName());
+
         ZipInputStream zip_in = new ZipInputStream(in);
         if (password != null)
         {
             zip_in.setPassword(password.toCharArray());
+            FullImportLog.info("open_zip_stream password configured");
         }
+
+        FullImportLog.info("open_zip_stream complete");
         return zip_in;
     }
 
@@ -268,10 +457,13 @@ public class HelperFullImport
         {
             try
             {
+                FullImportLog.info("close_zip_stream begin");
                 zip_in.close();
+                FullImportLog.info("close_zip_stream complete");
             }
-            catch (Exception ignored)
+            catch (Exception e)
             {
+                FullImportLog.warn("close_zip_stream failed", e);
             }
         }
     }
@@ -306,7 +498,14 @@ public class HelperFullImport
      */
     private static void stream_entry_to_file(ZipInputStream zip_in, File dest_file) throws Exception
     {
+        String safe_name = FullImportLog.entry_name(dest_file.getName());
+        FullImportLog.info("stream_entry_to_file begin: name=" + safe_name);
+
         OutputStream out = null;
+        long total_bytes = 0;
+        long next_progress_bytes = PROGRESS_LOG_INTERVAL_BYTES;
+        final long start_ms = System.currentTimeMillis();
+
         try
         {
             out = new FileOutputStream(dest_file);
@@ -315,8 +514,20 @@ public class HelperFullImport
             while ((bytes_read = zip_in.read(buffer)) != -1)
             {
                 out.write(buffer, 0, bytes_read);
+                total_bytes += bytes_read;
+
+                if (total_bytes >= next_progress_bytes)
+                {
+                    FullImportLog.info("stream_entry_to_file progress: name=" + safe_name +
+                                       " bytes=" + total_bytes +
+                                       " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
+                    next_progress_bytes += PROGRESS_LOG_INTERVAL_BYTES;
+                }
             }
             out.flush();
+            FullImportLog.info("stream_entry_to_file flushed: name=" + safe_name +
+                               " bytes=" + total_bytes +
+                               " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
         }
         finally
         {
@@ -325,9 +536,11 @@ public class HelperFullImport
                 try
                 {
                     out.close();
+                    FullImportLog.info("stream_entry_to_file output closed: name=" + safe_name);
                 }
-                catch (Exception ignored)
+                catch (Exception e)
                 {
+                    FullImportLog.warn("stream_entry_to_file output close failed: name=" + safe_name, e);
                 }
             }
         }
@@ -338,27 +551,51 @@ public class HelperFullImport
      */
     private static String read_entry_to_string(ZipInputStream zip_in) throws Exception
     {
+        FullImportLog.info("read_entry_to_string begin");
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         byte[] chunk = new byte[FULL_EXPORT_COPY_BUFFER_BYTES];
         int bytes_read;
+        long total_bytes = 0;
         while ((bytes_read = zip_in.read(chunk)) != -1)
         {
             buffer.write(chunk, 0, bytes_read);
+            total_bytes += bytes_read;
         }
+        FullImportLog.info("read_entry_to_string complete: bytes=" + total_bytes);
         return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
     }
 
     /**
      * Reads and discards the data of the current zip entry, so the stream
-     * advances to the next entry.
+     * advances to the next entry. Returns the number of bytes discarded.
      */
-    private static void discard_entry(ZipInputStream zip_in) throws Exception
+    private static long discard_entry(ZipInputStream zip_in, String safe_name) throws Exception
     {
+        FullImportLog.info("discard_entry begin: name=" + safe_name);
         byte[] chunk = new byte[FULL_EXPORT_COPY_BUFFER_BYTES];
-        while (zip_in.read(chunk) != -1)
+        long total_bytes = 0;
+        long next_progress_bytes = PROGRESS_LOG_INTERVAL_BYTES;
+        final long start_ms = System.currentTimeMillis();
+        int bytes_read;
+
+        while ((bytes_read = zip_in.read(chunk)) != -1)
         {
             // just read past this entry
+            total_bytes += bytes_read;
+
+            if (total_bytes >= next_progress_bytes)
+            {
+                FullImportLog.info("discard_entry progress: name=" + safe_name +
+                                   " bytes=" + total_bytes +
+                                   " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
+                next_progress_bytes += PROGRESS_LOG_INTERVAL_BYTES;
+            }
         }
+
+        FullImportLog.info("discard_entry complete: name=" + safe_name +
+                           " bytes=" + total_bytes +
+                           " elapsed_ms=" + (System.currentTimeMillis() - start_ms));
+        return total_bytes;
     }
 
     /**
@@ -367,15 +604,36 @@ public class HelperFullImport
      */
     private static void wait_for_tox_stop() throws Exception
     {
-        long start_ms = System.currentTimeMillis();
+        final long start_ms = System.currentTimeMillis();
+        long next_log_ms = start_ms + TOX_STOP_LOG_INTERVAL_MS;
+
+        FullImportLog.info("wait_for_tox_stop begin: is_tox_started=" + is_tox_started +
+                           " stop_tox_fg_done=" + stop_tox_fg_done +
+                           " timeout_ms=" + FULL_IMPORT_STOP_TIMEOUT_MS);
+
         while (true)
         {
             if ((stop_tox_fg_done) && (!is_tox_started))
             {
+                FullImportLog.info("wait_for_tox_stop complete: elapsed_ms=" +
+                                   (System.currentTimeMillis() - start_ms));
                 return;
             }
-            if ((System.currentTimeMillis() - start_ms) > FULL_IMPORT_STOP_TIMEOUT_MS)
+
+            long now_ms = System.currentTimeMillis();
+            if (now_ms >= next_log_ms)
             {
+                FullImportLog.info("wait_for_tox_stop waiting: elapsed_ms=" + (now_ms - start_ms) +
+                                   " is_tox_started=" + is_tox_started +
+                                   " stop_tox_fg_done=" + stop_tox_fg_done);
+                next_log_ms = now_ms + TOX_STOP_LOG_INTERVAL_MS;
+            }
+
+            if ((now_ms - start_ms) > FULL_IMPORT_STOP_TIMEOUT_MS)
+            {
+                FullImportLog.error("wait_for_tox_stop timeout: elapsed_ms=" + (now_ms - start_ms) +
+                                    " is_tox_started=" + is_tox_started +
+                                    " stop_tox_fg_done=" + stop_tox_fg_done);
                 throw new Exception("timeout while waiting for the tox thread to stop");
             }
             try
@@ -384,7 +642,7 @@ public class HelperFullImport
             }
             catch (Exception e)
             {
-                e.printStackTrace();
+                FullImportLog.warn("wait_for_tox_stop sleep failed", e);
             }
         }
     }
@@ -397,9 +655,13 @@ public class HelperFullImport
      */
     private static ArrayList<JsonObject> parse_and_check_settings(Activity activity, String json_text) throws Exception
     {
+        FullImportLog.info("parse_and_check_settings begin: chars=" +
+                           (json_text == null ? -1 : json_text.length()));
+
         JsonElement root_element = JsonParser.parseString(json_text);
         if (!root_element.isJsonObject())
         {
+            FullImportLog.error("parse_and_check_settings failed: root is not a JSON object");
             throw new Exception(activity.getString(R.string.full_import_error_invalid));
         }
         JsonObject root = root_element.getAsJsonObject();
@@ -407,39 +669,63 @@ public class HelperFullImport
         if ((!root.has("trifa_full_export_version")) ||
             (root.get("trifa_full_export_version").getAsInt() != FULL_EXPORT_SETTINGS_FORMAT_VERSION))
         {
+            FullImportLog.error("parse_and_check_settings failed: missing or unsupported export version");
             throw new Exception(activity.getString(R.string.full_import_error_invalid));
         }
         if ((!root.has("settings")) || (!root.get("settings").isJsonArray()))
         {
+            FullImportLog.error("parse_and_check_settings failed: settings array missing");
             throw new Exception(activity.getString(R.string.full_import_error_invalid));
         }
 
         ArrayList<JsonObject> checked = new ArrayList<>();
         JsonArray entries = root.getAsJsonArray("settings");
+        FullImportLog.info("parse_and_check_settings entries=" + entries.size());
+
+        int index = 0;
+        int malformed_count = 0;
         for (JsonElement element : entries)
         {
+            index++;
             if (!element.isJsonObject())
             {
+                malformed_count++;
+                FullImportLog.warn("setting entry skipped: index=" + index + " reason=not_an_object");
                 continue;
             }
             JsonObject entry = element.getAsJsonObject();
             if ((!entry.has("key")) || (!entry.has("type")) || (!entry.has("value")))
             {
+                malformed_count++;
+                FullImportLog.warn("setting entry skipped: index=" + index + " reason=missing_field");
                 continue;
             }
 
             String key = entry.get("key").getAsString();
             String type = entry.get("type").getAsString();
             JsonElement value = entry.get("value");
+            String safe_key = FullImportLog.setting_key(key);
 
             if (is_setting_sane(key, type, value))
             {
                 checked.add(entry);
+                FullImportLog.info("setting accepted: index=" + index +
+                                   " key=" + safe_key +
+                                   " type=" + type);
+            }
+            else
+            {
+                FullImportLog.warn("setting rejected: index=" + index +
+                                   " key=" + safe_key +
+                                   " type=" + type);
             }
             // unknown or insane entries are simply skipped,
             // the import continues with the next setting
         }
 
+        FullImportLog.info("parse_and_check_settings complete: accepted=" + checked.size() +
+                           " malformed=" + malformed_count +
+                           " total=" + entries.size());
         return checked;
     }
 
@@ -453,38 +739,68 @@ public class HelperFullImport
      */
     private static boolean is_setting_sane(String key, String type, JsonElement value)
     {
+        String safe_key = FullImportLog.setting_key(key);
+
         try
         {
             // the key must be known and the type must match the default
             String expected_type = HelperSettingsBackup.expected_type(key);
             if ((expected_type == null) || (!expected_type.equals(type)))
             {
+                FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                   " reason=unknown_key_or_type_mismatch" +
+                                   " expected_type=" + expected_type +
+                                   " actual_type=" + type);
                 return false;
             }
 
             if ("boolean".equals(type))
             {
-                return (value.isJsonPrimitive()) && (value.getAsJsonPrimitive().isBoolean());
+                boolean sane = (value.isJsonPrimitive()) && (value.getAsJsonPrimitive().isBoolean());
+                if (!sane)
+                {
+                    FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                       " reason=not_a_boolean");
+                }
+                return sane;
             }
 
             if ("int".equals(type))
             {
                 if ((!value.isJsonPrimitive()) || (!value.getAsJsonPrimitive().isNumber()))
                 {
+                    FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                       " reason=not_a_number");
                     return false;
                 }
                 int int_value = value.getAsInt();
                 if ("mic_gain_factor".equals(key))
                 {
-                    return (int_value >= 0) && (int_value <= FULL_IMPORT_MIC_GAIN_MAX);
+                    boolean sane = (int_value >= 0) && (int_value <= FULL_IMPORT_MIC_GAIN_MAX);
+                    if (!sane)
+                    {
+                        FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                           " reason=int_out_of_range" +
+                                           " min=0 max=" + FULL_IMPORT_MIC_GAIN_MAX);
+                    }
+                    return sane;
                 }
-                return (int_value >= 0) && (int_value <= FULL_IMPORT_NUMERIC_MAX);
+                boolean sane = (int_value >= 0) && (int_value <= FULL_IMPORT_NUMERIC_MAX);
+                if (!sane)
+                {
+                    FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                       " reason=int_out_of_range" +
+                                       " min=0 max=" + FULL_IMPORT_NUMERIC_MAX);
+                }
+                return sane;
             }
 
             if ("string".equals(type))
             {
                 if ((!value.isJsonPrimitive()) || (!value.getAsJsonPrimitive().isString()))
                 {
+                    FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                       " reason=not_a_string");
                     return false;
                 }
                 String string_value = value.getAsString();
@@ -496,6 +812,8 @@ public class HelperFullImport
                     max_length = FULL_IMPORT_MAX_DB_KEY_LENGTH;
                     if (string_value.isEmpty())
                     {
+                        FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                           " reason=empty_db_key");
                         return false;
                     }
                 }
@@ -510,13 +828,24 @@ public class HelperFullImport
                 }
                 if (string_value.length() > max_length)
                 {
+                    FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                       " reason=string_too_long" +
+                                       " length=" + string_value.length() +
+                                       " max_length=" + max_length);
                     return false;
                 }
 
                 // the camera preview format has only two possible values
                 if ("camera_get_preview_format".equals(key))
                 {
-                    return ("YV12".equals(string_value)) || ("NV21".equals(string_value));
+                    boolean sane = ("YV12".equals(string_value)) || ("NV21".equals(string_value));
+                    if (!sane)
+                    {
+                        FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                           " reason=invalid_camera_preview_format" +
+                                           " allowed=YV12,NV21");
+                    }
+                    return sane;
                 }
 
                 // numeric strings must parse as a number in a sane range
@@ -529,36 +858,80 @@ public class HelperFullImport
                     }
                     catch (Exception e)
                     {
+                        // Do not log the exception or the string: both could
+                        // contain the setting value.
+                        FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                           " reason=numeric_string_not_parseable");
                         return false;
                     }
                     if ("global_font_size".equals(key))
                     {
-                        return (number >= 0) && (number <= FULL_IMPORT_FONT_SIZE_MAX);
+                        boolean sane = (number >= 0) && (number <= FULL_IMPORT_FONT_SIZE_MAX);
+                        if (!sane)
+                        {
+                            FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                               " reason=numeric_string_out_of_range" +
+                                               " min=0 max=" + FULL_IMPORT_FONT_SIZE_MAX);
+                        }
+                        return sane;
                     }
                     if ("dark_mode_pref".equals(key))
                     {
-                        return (number >= 0) && (number <= FULL_IMPORT_DARK_MODE_MAX);
+                        boolean sane = (number >= 0) && (number <= FULL_IMPORT_DARK_MODE_MAX);
+                        if (!sane)
+                        {
+                            FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                               " reason=numeric_string_out_of_range" +
+                                               " min=0 max=" + FULL_IMPORT_DARK_MODE_MAX);
+                        }
+                        return sane;
                     }
                     if ("X_battery_saving_timeout".equals(key))
                     {
-                        return (number >= 1) && (number <= FULL_IMPORT_BATTERY_TIMEOUT_MAX);
+                        boolean sane = (number >= 1) && (number <= FULL_IMPORT_BATTERY_TIMEOUT_MAX);
+                        if (!sane)
+                        {
+                            FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                               " reason=numeric_string_out_of_range" +
+                                               " min=1 max=" + FULL_IMPORT_BATTERY_TIMEOUT_MAX);
+                        }
+                        return sane;
                     }
                     if ("message_paging_num_msgs_per_page".equals(key))
                     {
-                        return (number >= 1) && (number <= FULL_IMPORT_NUMERIC_MAX);
+                        boolean sane = (number >= 1) && (number <= FULL_IMPORT_NUMERIC_MAX);
+                        if (!sane)
+                        {
+                            FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                               " reason=numeric_string_out_of_range" +
+                                               " min=1 max=" + FULL_IMPORT_NUMERIC_MAX);
+                        }
+                        return sane;
                     }
-                    return (number >= 0) && (number <= FULL_IMPORT_NUMERIC_MAX);
+                    boolean sane = (number >= 0) && (number <= FULL_IMPORT_NUMERIC_MAX);
+                    if (!sane)
+                    {
+                        FullImportLog.warn("setting check rejected: key=" + safe_key +
+                                           " reason=numeric_string_out_of_range" +
+                                           " min=0 max=" + FULL_IMPORT_NUMERIC_MAX);
+                    }
+                    return sane;
                 }
 
                 return true;
             }
 
             // any other type is not used by the current settings -> ignore it
+            FullImportLog.warn("setting check rejected: key=" + safe_key +
+                               " reason=unsupported_type type=" + type);
             return false;
         }
         catch (Exception e)
         {
-            e.printStackTrace();
+            // Do not log the exception message here: Gson/number parsing can
+            // include the offending setting value in it.
+            FullImportLog.warn("setting check rejected: key=" + safe_key +
+                               " reason=exception exception_class=" + e.getClass().getName());
             return false;
         }
     }
@@ -569,6 +942,7 @@ public class HelperFullImport
      */
     private static void apply_settings(Context c, ArrayList<JsonObject> checked_settings)
     {
+        FullImportLog.info("apply_settings begin: count=" + checked_settings.size());
         SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(c).edit();
         for (JsonObject entry : checked_settings)
         {
@@ -588,8 +962,20 @@ public class HelperFullImport
             {
                 editor.putString(key, value.getAsString());
             }
+
+            FullImportLog.info("apply_settings staged: key=" + FullImportLog.setting_key(key) +
+                               " type=" + type);
         }
-        editor.commit();
+
+        boolean committed = editor.commit();
+        if (committed)
+        {
+            FullImportLog.info("apply_settings commit complete: count=" + checked_settings.size());
+        }
+        else
+        {
+            FullImportLog.error("apply_settings commit returned false: count=" + checked_settings.size());
+        }
     }
 
     /**
@@ -597,13 +983,18 @@ public class HelperFullImport
      * exits, so it restarts with the imported data (same blueprint as the
      * old savedata import).
      */
-    private static void show_success_dialog_and_restart(final Activity activity)
+    private static void show_success_dialog_and_restart(final Activity activity, final long import_id)
     {
+        FullImportLog.info("success dialog scheduling: import_id=" + import_id +
+                           " activity=" + FullImportLog.describe_activity(activity));
+
         activity.runOnUiThread(new Runnable()
         {
             @Override
             public void run()
             {
+                FullImportLog.info("success dialog UI begin: import_id=" + import_id +
+                                   " activity=" + FullImportLog.describe_activity(activity));
                 try
                 {
                     AlertDialog.Builder builder = new AlertDialog.Builder(activity);
@@ -614,29 +1005,35 @@ public class HelperFullImport
                     {
                         public void onClick(DialogInterface dialog, int id)
                         {
+                            FullImportLog.info("success dialog OK clicked: import_id=" + import_id);
                             try
                             {
+                                FullImportLog.info("System.exit(0) requested: import_id=" + import_id);
                                 System.exit(0);
                             }
-                            catch (Exception ignored)
+                            catch (Exception e)
                             {
+                                FullImportLog.error("System.exit(0) failed: import_id=" + import_id, e);
                             }
                         }
                     });
                     AlertDialog dialog = builder.create();
                     dialog.show();
+                    FullImportLog.info("success dialog shown: import_id=" + import_id);
                 }
                 catch (Exception e)
                 {
-                    e.printStackTrace();
+                    FullImportLog.error("success dialog failed: import_id=" + import_id, e);
                     // can not show the dialog -> restart anyway, the data
                     // was already imported successfully
                     try
                     {
+                        FullImportLog.info("fallback System.exit(0) requested: import_id=" + import_id);
                         System.exit(0);
                     }
-                    catch (Exception ignored)
+                    catch (Exception exit_error)
                     {
+                        FullImportLog.error("fallback System.exit(0) failed: import_id=" + import_id, exit_error);
                     }
                 }
             }
@@ -648,7 +1045,8 @@ public class HelperFullImport
      * user must restart the app manually, because the running instance
      * has no active tox thread anymore.
      */
-    private static void show_error_dialog(final Activity activity, final String message, final boolean tox_stopped)
+    private static void show_error_dialog(final Activity activity, final String message, final boolean tox_stopped,
+                                          final long import_id)
     {
         final String error_text;
         if (message == null)
@@ -660,11 +1058,18 @@ public class HelperFullImport
             error_text = message;
         }
 
+        FullImportLog.error("error dialog scheduling: import_id=" + import_id +
+                            " tox_stopped=" + tox_stopped +
+                            " activity=" + FullImportLog.describe_activity(activity) +
+                            " message=" + error_text);
+
         activity.runOnUiThread(new Runnable()
         {
             @Override
             public void run()
             {
+                FullImportLog.info("error dialog UI begin: import_id=" + import_id +
+                                   " activity=" + FullImportLog.describe_activity(activity));
                 try
                 {
                     String full_message = activity.getString(R.string.full_import_error_generic, error_text);
@@ -678,11 +1083,13 @@ public class HelperFullImport
                     builder.setPositiveButton(android.R.string.ok, null);
                     AlertDialog dialog = builder.create();
                     dialog.show();
+                    FullImportLog.info("error dialog shown: import_id=" + import_id);
                 }
                 catch (Exception e)
                 {
-                    e.printStackTrace();
+                    FullImportLog.error("error dialog failed: import_id=" + import_id, e);
                     display_toast(error_text, false, 800);
+                    FullImportLog.info("error toast requested: import_id=" + import_id);
                 }
             }
         });
@@ -693,15 +1100,30 @@ public class HelperFullImport
      */
     private static void delete_quietly(File f)
     {
+        String safe_name = (f == null ? "null" : FullImportLog.entry_name(f.getName()));
+
         try
         {
             if (f != null && f.exists())
             {
-                f.delete();
+                boolean deleted = f.delete();
+                if (deleted)
+                {
+                    FullImportLog.info("delete_quietly deleted: name=" + safe_name);
+                }
+                else
+                {
+                    FullImportLog.warn("delete_quietly delete returned false: name=" + safe_name);
+                }
+            }
+            else
+            {
+                FullImportLog.info("delete_quietly skipped: name=" + safe_name + " reason=missing_or_null");
             }
         }
-        catch (Exception ignored)
+        catch (Exception e)
         {
+            FullImportLog.warn("delete_quietly failed: name=" + safe_name, e);
         }
     }
 }
