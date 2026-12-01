@@ -102,7 +102,10 @@ import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
  *   - the tox save files (savedata.tox and savedata.tox.mid.save),
  *     simply by overwriting the current files
  *   - every known setting from settings.json (unknown settings are
- *     ignored, every imported setting is sanity checked)
+ *     ignored, every imported setting is sanity checked). Before the
+ *     settings import starts, the old "DB_secrect_key" preference is
+ *     always deleted, so the previous database key can never survive
+ *     into the imported configuration.
  *   - the emoji-recent-manager.xml and lingver_preference.xml preference
  *     files, when they are present in the zip. The old copies are deleted
  *     before the restore/settings phase, so stale preference files can
@@ -496,6 +499,10 @@ public class HelperFullImport
                                " skipped_files=" + skipped_file_count);
 
             // ---------- 5. restore the settings ----------
+            // The old database key must always be removed BEFORE the
+            // imported settings are written. If the import does not set a
+            // new DB_secrect_key, the old one must not remain behind.
+            delete_db_secret_key_pref(activity);
             update_ongoing_notification(app_context,
                                         app_context.getString(R.string.full_import_notification_applying_settings_text));
             apply_settings(activity, checked_settings);
@@ -1189,6 +1196,40 @@ public class HelperFullImport
                                " reason=exception exception_class=" + e.getClass().getName());
             return false;
         }
+    }
+
+    /**
+     * Deletes the old "DB_secrect_key" preference before the settings
+     * import starts. This is done in its own committed edit, so the old
+     * database key is gone even if the imported settings do not contain a
+     * new DB_secrect_key (or contain one that is rejected by the sanity
+     * checks).
+     *
+     * Only the fact that the key existed/is deleted is logged, never its
+     * value.
+     */
+    private static void delete_db_secret_key_pref(Context c) throws Exception
+    {
+        FullImportLog.info("delete_db_secret_key_pref begin");
+
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(c);
+        boolean existed = prefs.contains("DB_secrect_key");
+
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.remove("DB_secrect_key");
+        boolean committed = editor.commit();
+
+        boolean still_present = prefs.contains("DB_secrect_key");
+        FullImportLog.info("delete_db_secret_key_pref commit: existed=" + existed +
+                           " committed=" + committed +
+                           " still_present=" + still_present);
+
+        if ((!committed) || (still_present))
+        {
+            throw new Exception("could not delete the old DB_secrect_key preference before settings import");
+        }
+
+        FullImportLog.info("delete_db_secret_key_pref complete");
     }
 
     /**
