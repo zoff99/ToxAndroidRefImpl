@@ -346,12 +346,19 @@ public class TRIFAGlobals
     public static final String FULL_EXPORT_SHARED_PREFS_DIR_NAME = "shared_prefs";
     public static final String FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME = "emoji-recent-manager.xml";
     public static final String FULL_EXPORT_PREF_LINGVER_FILENAME = "lingver_preference.xml";
+
+    // Outgoing file-transfer wrapper directory. It can contain many GiB, so
+    // it is streamed file-by-file and never loaded into memory.
+    public static final String FULL_EXPORT_OUTGOING_DIR_NAME = "outgoing";
+    public static final String FULL_EXPORT_OUTGOING_ENTRY_PREFIX = "outgoing/";
     public static final int FULL_EXPORT_SETTINGS_FORMAT_VERSION = 1;
     // the zip file name is this prefix + timestamp + ".zip"
     public static final String FULL_EXPORT_ZIP_NAME_PREFIX = "trifa_full_export_";
     public static final String FULL_EXPORT_ZIP_MIME_TYPE = "application/zip";
     // buffer size for copying the zip into the user-selected folder
-    public static final int FULL_EXPORT_COPY_BUFFER_BYTES = 8192;
+    // 64 KiB copy buffer: large enough for multi-GiB full exports/imports
+    // without putting pressure on memory.
+    public static final int FULL_EXPORT_COPY_BUFFER_BYTES = 65536;
     // padding around the password input in the export password dialog
     public static final int FULL_EXPORT_PASSWORD_DIALOG_PADDING_DP = 20;
 

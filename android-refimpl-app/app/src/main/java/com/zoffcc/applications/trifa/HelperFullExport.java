@@ -69,6 +69,8 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATIO
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_RESULT_NOTIFICATION_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_OUTGOING_DIR_NAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_OUTGOING_ENTRY_PREFIX;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_LINGVER_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SHARED_PREFS_DIR_NAME;
@@ -88,6 +90,8 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.HALT_TOX_THREAD_SLEEP_M
  *     settings the user never changed
  *   - the emoji-recent-manager.xml and lingver_preference.xml preference
  *     files, but only when they exist
+ *   - every file below the external "outgoing" file-transfer directory,
+ *     streamed one file at a time because it can be many gigabytes
  *
  * The zip is streamed DIRECTLY into the user-selected folder. It is never
  * written to a temporary file first and then copied, because the zip can
@@ -208,14 +212,14 @@ public class HelperFullExport
                                         app_context.getString(R.string.full_export_notification_running_text));
 
             // 4. collect the files and build the settings json (in memory)
-            ArrayList<File> files_to_export = collect_files_to_export(activity);
+            ArrayList<ExportEntry> files_to_export = collect_files_to_export(activity);
             String settings_json = build_settings_json(activity);
 
             // total source bytes, used for the notification progress bar
             long total_source_bytes = 0;
-            for (File f : files_to_export)
+            for (ExportEntry entry : files_to_export)
             {
-                total_source_bytes += f.length();
+                total_source_bytes += entry.file.length();
             }
             long overall_bytes_read = 0;
 
@@ -259,17 +263,19 @@ public class HelperFullExport
             // add every data file as one zip entry, streaming its bytes
             int file_count = files_to_export.size();
             int file_index = 0;
-            for (File f : files_to_export)
+            for (ExportEntry entry : files_to_export)
             {
                 file_index++;
 
-                // store every file under its plain name (no directories),
-                // this keeps the import side very simple
-                zip_params.setFileNameInZip(f.getName());
+                // Core data files use their plain name. Outgoing files keep
+                // their relative path below the "outgoing/" prefix, so nested
+                // directories can be restored without name collisions.
+                zip_params.setFileNameInZip(entry.name_in_zip);
                 zip_out.putNextEntry(zip_params);
-                overall_bytes_read += stream_file_into_zip(f, zip_out, app_context,
+                overall_bytes_read += stream_file_into_zip(entry.file, zip_out, app_context,
                                                            file_index, file_count,
-                                                           overall_bytes_read, total_source_bytes);
+                                                           overall_bytes_read, total_source_bytes,
+                                                           entry.name_in_zip);
                 zip_out.closeEntry();
             }
 
@@ -372,7 +378,8 @@ public class HelperFullExport
      */
     private static long stream_file_into_zip(File f, ZipOutputStream zip_out, Context c,
                                              int file_index, int file_count,
-                                             long overall_bytes_before, long total_source_bytes) throws Exception
+                                             long overall_bytes_before, long total_source_bytes,
+                                             String display_name) throws Exception
     {
         FileInputStream in = null;
         long total_bytes = 0;
@@ -384,7 +391,7 @@ public class HelperFullExport
             byte[] buffer = new byte[FULL_EXPORT_COPY_BUFFER_BYTES];
             int bytes_read;
 
-            update_export_file_notification(c, f.getName(), file_index, file_count,
+            update_export_file_notification(c, display_name, file_index, file_count,
                                             0, overall_bytes_before, total_source_bytes);
             next_notification_ms = System.currentTimeMillis() + FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 
@@ -396,14 +403,14 @@ public class HelperFullExport
                 long now_ms = System.currentTimeMillis();
                 if (now_ms >= next_notification_ms)
                 {
-                    update_export_file_notification(c, f.getName(), file_index, file_count,
+                    update_export_file_notification(c, display_name, file_index, file_count,
                                                     total_bytes, overall_bytes_before + total_bytes,
                                                     total_source_bytes);
                     next_notification_ms = now_ms + FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
                 }
             }
 
-            update_export_file_notification(c, f.getName(), file_index, file_count,
+            update_export_file_notification(c, display_name, file_index, file_count,
                                             total_bytes, overall_bytes_before + total_bytes,
                                             total_source_bytes);
             return total_bytes;
@@ -454,23 +461,40 @@ public class HelperFullExport
     }
 
     /**
+     * One file that belongs into the full export zip, together with the
+     * exact entry name it must have inside the zip.
+     */
+    private static class ExportEntry
+    {
+        final File file;
+        final String name_in_zip;
+
+        ExportEntry(File file, String name_in_zip)
+        {
+            this.file = file;
+            this.name_in_zip = name_in_zip;
+        }
+    }
+
+    /**
      * Collects all files that belong into the full export zip.
      * The main database, the file database and the tox save file are
-     * required. The -shm / -wal side files and the intermediate tox save
-     * are optional: they are only added when they exist.
+     * required. The -shm / -wal side files, the intermediate tox save,
+     * the extra preference XML files and the outgoing file-transfer
+     * directory are optional: they are only added when they exist.
      */
-    private static ArrayList<File> collect_files_to_export(Context c) throws Exception
+    private static ArrayList<ExportEntry> collect_files_to_export(Context c) throws Exception
     {
-        ArrayList<File> files = new ArrayList<>();
+        ArrayList<ExportEntry> files = new ArrayList<>();
 
         String dbs_dir = c.getDir("dbs", Context.MODE_PRIVATE).getAbsolutePath();
         String vfs_dir = c.getDir("vfs", Context.MODE_PRIVATE).getAbsolutePath();
         String files_dir = c.getFilesDir().getAbsolutePath();
 
         // required files
-        files.add(new File(dbs_dir + "/" + MAIN_DB_NAME));
-        files.add(new File(vfs_dir + "/" + MAIN_VFS_NAME));
-        files.add(new File(files_dir + "/" + "savedata.tox"));
+        files.add(new ExportEntry(new File(dbs_dir + "/" + MAIN_DB_NAME), MAIN_DB_NAME));
+        files.add(new ExportEntry(new File(vfs_dir + "/" + MAIN_VFS_NAME), MAIN_VFS_NAME));
+        files.add(new ExportEntry(new File(files_dir + "/" + "savedata.tox"), "savedata.tox"));
 
         // optional files (only added when they exist)
         File[] optional = new File[]
@@ -481,6 +505,13 @@ public class HelperFullExport
             new File(vfs_dir + "/" + MAIN_VFS_NAME + DB_WAL_EXT),
             new File(files_dir + "/" + "savedata.tox.mid.save")
         };
+        for (File f : optional)
+        {
+            if (f.exists())
+            {
+                files.add(new ExportEntry(f, f.getName()));
+            }
+        }
 
         // Optional SharedPreferences XML files. They live in the app's
         // shared_prefs directory, next to the default preferences file.
@@ -495,11 +526,11 @@ public class HelperFullExport
 
                 if (emoji_recent_prefs.exists())
                 {
-                    files.add(emoji_recent_prefs);
+                    files.add(new ExportEntry(emoji_recent_prefs, FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME));
                 }
                 if (lingver_prefs.exists())
                 {
-                    files.add(lingver_prefs);
+                    files.add(new ExportEntry(lingver_prefs, FULL_EXPORT_PREF_LINGVER_FILENAME));
                 }
             }
         }
@@ -509,24 +540,67 @@ public class HelperFullExport
             // export still contains all required data.
             e.printStackTrace();
         }
-        for (File f : optional)
+
+        // Optional outgoing file-transfer directory. This can be many GiB,
+        // so only File objects are collected here; the bytes are streamed
+        // later, one file at a time.
+        try
         {
-            if (f.exists())
+            File external_files_dir = c.getExternalFilesDir(null);
+            if (external_files_dir != null)
             {
-                files.add(f);
+                File outgoing_dir = new File(external_files_dir, FULL_EXPORT_OUTGOING_DIR_NAME);
+                if (outgoing_dir.exists() && outgoing_dir.isDirectory())
+                {
+                    collect_outgoing_files(outgoing_dir, "", files);
+                }
             }
+        }
+        catch (Exception e)
+        {
+            // Outgoing files are optional. If the directory cannot be read,
+            // the export still contains all required data.
+            e.printStackTrace();
         }
 
         // every required file must exist, otherwise the export is pointless
-        for (File f : files)
+        for (ExportEntry entry : files)
         {
-            if (!f.exists())
+            if (!entry.file.exists())
             {
-                throw new Exception("required file is missing: " + f.getName());
+                throw new Exception("required file is missing: " + entry.file.getName());
             }
         }
 
         return files;
+    }
+
+    /**
+     * Recursively collects regular files below the outgoing directory.
+     * The zip entry name is "outgoing/" plus the relative path, so the
+     * import side can restore nested directories safely.
+     */
+    private static void collect_outgoing_files(File dir, String relative_prefix,
+                                               ArrayList<ExportEntry> files) throws Exception
+    {
+        File[] children = dir.listFiles();
+        if (children == null)
+        {
+            return;
+        }
+
+        for (File child : children)
+        {
+            if (child.isDirectory())
+            {
+                collect_outgoing_files(child, relative_prefix + child.getName() + "/", files);
+            }
+            else if (child.isFile())
+            {
+                String name_in_zip = FULL_EXPORT_OUTGOING_ENTRY_PREFIX + relative_prefix + child.getName();
+                files.add(new ExportEntry(child, name_in_zip));
+            }
+        }
     }
 
     /**

@@ -66,6 +66,8 @@ import static com.zoffcc.applications.trifa.MainActivity.MAIN_VFS_NAME;
 import static com.zoffcc.applications.trifa.MainActivity.app_files_directory;
 import static com.zoffcc.applications.trifa.MainActivity.global_stop_tox;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_COPY_BUFFER_BYTES;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_OUTGOING_DIR_NAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_OUTGOING_ENTRY_PREFIX;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_LINGVER_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FILENAME;
@@ -105,6 +107,10 @@ import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
  *     files, when they are present in the zip. The old copies are deleted
  *     before the restore/settings phase, so stale preference files can
  *     never survive into the imported configuration.
+ *   - every file below the "outgoing/" zip prefix back into the external
+ *     outgoing file-transfer directory. These entries are streamed one by
+ *     one because they can be many gigabytes. Unsafe relative paths are
+ *     rejected during validation, before anything is changed.
  *
  * The zip is read DIRECTLY from the user-selected file (SAF). It is never
  * copied to a temporary file and never extracted to a temporary directory,
@@ -234,6 +240,7 @@ public class HelperFullImport
             FullImportLog.info("validation begin: import_id=" + import_id);
             Set<String> entry_names = new HashSet<>();
             String settings_json = null;
+            boolean has_outgoing_entries = false;
             int entry_count = 0;
             int directory_count = 0;
 
@@ -260,6 +267,16 @@ public class HelperFullImport
                     FullImportLog.info("validation directory skipped: import_id=" + import_id +
                                        " name=" + safe_name);
                     continue;
+                }
+
+                if (name.startsWith(FULL_EXPORT_OUTGOING_ENTRY_PREFIX))
+                {
+                    if (!is_safe_outgoing_entry_name(name))
+                    {
+                        FullImportLog.error("validation failed: unsafe outgoing entry, import_id=" + import_id);
+                        throw new Exception(activity.getString(R.string.full_import_error_invalid));
+                    }
+                    has_outgoing_entries = true;
                 }
 
                 entry_names.add(name);
@@ -305,6 +322,17 @@ public class HelperFullImport
             {
                 FullImportLog.error("validation failed: required entry missing, import_id=" + import_id);
                 throw new Exception(activity.getString(R.string.full_import_error_invalid));
+            }
+
+            // If the zip contains outgoing files, the external outgoing
+            // directory must be available before tox is stopped.
+            if (has_outgoing_entries)
+            {
+                if (activity.getExternalFilesDir(null) == null)
+                {
+                    FullImportLog.error("validation failed: external files dir unavailable, import_id=" + import_id);
+                    throw new Exception("could not restore outgoing files: external files directory is unavailable");
+                }
             }
 
             // sanity check every setting before anything is touched
@@ -354,11 +382,19 @@ public class HelperFullImport
             String prefs_dir = new File(activity.getFilesDir().getParentFile(),
                                         FULL_EXPORT_SHARED_PREFS_DIR_NAME).getAbsolutePath();
 
+            File external_files_dir = activity.getExternalFilesDir(null);
+            String outgoing_dir = null;
+            if (external_files_dir != null)
+            {
+                outgoing_dir = new File(external_files_dir, FULL_EXPORT_OUTGOING_DIR_NAME).getAbsolutePath();
+            }
+
             FullImportLog.info("restore destinations: import_id=" + import_id +
                                " dbs_dir=" + dbs_dir +
                                " vfs_dir=" + vfs_dir +
                                " files_dir=" + app_files_directory +
-                               " prefs_dir=" + prefs_dir);
+                               " prefs_dir=" + prefs_dir +
+                               " outgoing_dir=" + outgoing_dir);
 
             // delete the OLD -shm/-wal side files and the old intermediate tox
             // save first: they belong to the OLD data and would corrupt the
@@ -400,21 +436,51 @@ public class HelperFullImport
                     continue;
                 }
 
-                String dest_dir = dest_dir_for_entry(name, dbs_dir, vfs_dir, prefs_dir);
-                if (dest_dir == null)
+                File dest_file;
+                if (name.startsWith(FULL_EXPORT_OUTGOING_ENTRY_PREFIX))
                 {
-                    // settings.json (already handled) or an unknown file -> skip
-                    skipped_file_count++;
-                    FullImportLog.info("restore entry skipped: import_id=" + import_id +
-                                       " name=" + safe_name);
-                    long discarded_bytes = discard_entry(zip_restore, safe_name, app_context, false);
-                    FullImportLog.info("restore entry discarded: import_id=" + import_id +
-                                       " name=" + safe_name +
-                                       " bytes=" + discarded_bytes);
-                    continue;
+                    // Outgoing files keep their relative path below outgoing/.
+                    // The path was already validated, but check again here so
+                    // a crafted entry can never escape the outgoing directory.
+                    if (!is_safe_outgoing_entry_name(name))
+                    {
+                        skipped_file_count++;
+                        FullImportLog.warn("restore entry skipped: unsafe outgoing path, import_id=" + import_id +
+                                           " name=" + safe_name);
+                        long discarded_bytes = discard_entry(zip_restore, safe_name, app_context, false);
+                        FullImportLog.info("restore entry discarded: import_id=" + import_id +
+                                           " name=" + safe_name +
+                                           " bytes=" + discarded_bytes);
+                        continue;
+                    }
+
+                    if (outgoing_dir == null)
+                    {
+                        throw new Exception("could not restore outgoing files: external files directory is unavailable");
+                    }
+
+                    String relative_name = name.substring(FULL_EXPORT_OUTGOING_ENTRY_PREFIX.length());
+                    dest_file = new File(outgoing_dir, relative_name);
+                }
+                else
+                {
+                    String dest_dir = dest_dir_for_entry(name, dbs_dir, vfs_dir, prefs_dir);
+                    if (dest_dir == null)
+                    {
+                        // settings.json (already handled) or an unknown file -> skip
+                        skipped_file_count++;
+                        FullImportLog.info("restore entry skipped: import_id=" + import_id +
+                                           " name=" + safe_name);
+                        long discarded_bytes = discard_entry(zip_restore, safe_name, app_context, false);
+                        FullImportLog.info("restore entry discarded: import_id=" + import_id +
+                                           " name=" + safe_name +
+                                           " bytes=" + discarded_bytes);
+                        continue;
+                    }
+
+                    dest_file = new File(dest_dir + "/" + name);
                 }
 
-                File dest_file = new File(dest_dir + "/" + name);
                 stream_entry_to_file(zip_restore, dest_file, app_context);
                 restored_file_count++;
                 FullImportLog.info("restore entry complete: import_id=" + import_id +
@@ -542,6 +608,60 @@ public class HelperFullImport
             {
                 FullImportLog.warn("close_zip_stream failed", e);
             }
+        }
+    }
+
+    /**
+     * Outgoing zip entries must stay below the outgoing directory.
+     * Reject absolute paths, backslashes, drive letters, empty path parts,
+     * "." and ".." parts, and NUL characters. This prevents a crafted zip
+     * from writing outside the outgoing directory during import.
+     */
+    private static boolean is_safe_outgoing_entry_name(String name)
+    {
+        try
+        {
+            if (name == null)
+            {
+                return false;
+            }
+            if (!name.startsWith(FULL_EXPORT_OUTGOING_ENTRY_PREFIX))
+            {
+                return false;
+            }
+
+            String relative = name.substring(FULL_EXPORT_OUTGOING_ENTRY_PREFIX.length());
+            if (relative.length() == 0)
+            {
+                return false;
+            }
+            if (relative.startsWith("/"))
+            {
+                return false;
+            }
+            if (relative.contains("\\") || relative.contains(":") || relative.contains("\0"))
+            {
+                return false;
+            }
+
+            String[] parts = relative.split("/", -1);
+            for (String part : parts)
+            {
+                if (part.length() == 0)
+                {
+                    return false;
+                }
+                if (".".equals(part) || "..".equals(part))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception e)
+        {
+            return false;
         }
     }
 
