@@ -27,6 +27,8 @@ import static com.zoffcc.applications.trifa.MainActivity.DB_SHM_EXT;
 import static com.zoffcc.applications.trifa.MainActivity.DB_WAL_EXT;
 import static com.zoffcc.applications.trifa.MainActivity.MAIN_DB_NAME;
 import static com.zoffcc.applications.trifa.MainActivity.MAIN_VFS_NAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_LINGVER_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FILENAME;
 
 /**
@@ -177,7 +179,9 @@ class FullImportLog
                 (MAIN_VFS_NAME + DB_WAL_EXT).equals(name) ||
                 ("savedata.tox".equals(name)) ||
                 ("savedata.tox.mid.save".equals(name)) ||
-                (FULL_EXPORT_SETTINGS_FILENAME.equals(name)))
+                (FULL_EXPORT_SETTINGS_FILENAME.equals(name)) ||
+                (FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME.equals(name)) ||
+                (FULL_EXPORT_PREF_LINGVER_FILENAME.equals(name)))
             {
                 return name;
             }

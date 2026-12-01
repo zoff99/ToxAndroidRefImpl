@@ -68,7 +68,10 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATIO
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATION_ID;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_RESULT_NOTIFICATION_ID;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_LINGVER_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FILENAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SHARED_PREFS_DIR_NAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FORMAT_VERSION;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_ZIP_MIME_TYPE;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_ZIP_NAME_PREFIX;
@@ -83,6 +86,8 @@ import static com.zoffcc.applications.trifa.TRIFAGlobals.HALT_TOX_THREAD_SLEEP_M
  *   - the tox save files (savedata.tox and savedata.tox.mid.save)
  *   - every setting (as settings.json), including the default value of
  *     settings the user never changed
+ *   - the emoji-recent-manager.xml and lingver_preference.xml preference
+ *     files, but only when they exist
  *
  * The zip is streamed DIRECTLY into the user-selected folder. It is never
  * written to a temporary file first and then copied, because the zip can
@@ -476,6 +481,34 @@ public class HelperFullExport
             new File(vfs_dir + "/" + MAIN_VFS_NAME + DB_WAL_EXT),
             new File(files_dir + "/" + "savedata.tox.mid.save")
         };
+
+        // Optional SharedPreferences XML files. They live in the app's
+        // shared_prefs directory, next to the default preferences file.
+        try
+        {
+            File app_data_dir = c.getFilesDir().getParentFile();
+            if (app_data_dir != null)
+            {
+                File shared_prefs_dir = new File(app_data_dir, FULL_EXPORT_SHARED_PREFS_DIR_NAME);
+                File emoji_recent_prefs = new File(shared_prefs_dir, FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME);
+                File lingver_prefs = new File(shared_prefs_dir, FULL_EXPORT_PREF_LINGVER_FILENAME);
+
+                if (emoji_recent_prefs.exists())
+                {
+                    files.add(emoji_recent_prefs);
+                }
+                if (lingver_prefs.exists())
+                {
+                    files.add(lingver_prefs);
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            // These files are optional. If they cannot be located, the
+            // export still contains all required data.
+            e.printStackTrace();
+        }
         for (File f : optional)
         {
             if (f.exists())

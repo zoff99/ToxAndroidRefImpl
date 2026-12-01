@@ -339,6 +339,13 @@ public class TRIFAGlobals
     public static final int FULL_EXPORT_NOTIFICATION_UPDATE_INTERVAL_MS = 1000;
     // name of the settings file inside the export zip
     public static final String FULL_EXPORT_SETTINGS_FILENAME = "settings.json";
+
+    // Additional SharedPreferences XML files exported by the full export.
+    // They are only exported when they exist, and the old copies are deleted
+    // on import before the imported settings are applied.
+    public static final String FULL_EXPORT_SHARED_PREFS_DIR_NAME = "shared_prefs";
+    public static final String FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME = "emoji-recent-manager.xml";
+    public static final String FULL_EXPORT_PREF_LINGVER_FILENAME = "lingver_preference.xml";
     public static final int FULL_EXPORT_SETTINGS_FORMAT_VERSION = 1;
     // the zip file name is this prefix + timestamp + ".zip"
     public static final String FULL_EXPORT_ZIP_NAME_PREFIX = "trifa_full_export_";

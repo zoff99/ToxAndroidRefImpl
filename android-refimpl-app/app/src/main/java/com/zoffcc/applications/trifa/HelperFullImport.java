@@ -66,7 +66,10 @@ import static com.zoffcc.applications.trifa.MainActivity.MAIN_VFS_NAME;
 import static com.zoffcc.applications.trifa.MainActivity.app_files_directory;
 import static com.zoffcc.applications.trifa.MainActivity.global_stop_tox;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_COPY_BUFFER_BYTES;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_PREF_LINGVER_FILENAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FILENAME;
+import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SHARED_PREFS_DIR_NAME;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_EXPORT_SETTINGS_FORMAT_VERSION;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_BATTERY_TIMEOUT_MAX;
 import static com.zoffcc.applications.trifa.TRIFAGlobals.FULL_IMPORT_DARK_MODE_MAX;
@@ -98,6 +101,10 @@ import static com.zoffcc.applications.trifa.TrifaToxService.stop_tox_fg_done;
  *     simply by overwriting the current files
  *   - every known setting from settings.json (unknown settings are
  *     ignored, every imported setting is sanity checked)
+ *   - the emoji-recent-manager.xml and lingver_preference.xml preference
+ *     files, when they are present in the zip. The old copies are deleted
+ *     before the restore/settings phase, so stale preference files can
+ *     never survive into the imported configuration.
  *
  * The zip is read DIRECTLY from the user-selected file (SAF). It is never
  * copied to a temporary file and never extracted to a temporary directory,
@@ -344,11 +351,14 @@ public class HelperFullImport
             // ---------- 4. restore the data files ----------
             String dbs_dir = activity.getDir("dbs", Context.MODE_PRIVATE).getAbsolutePath();
             String vfs_dir = activity.getDir("vfs", Context.MODE_PRIVATE).getAbsolutePath();
+            String prefs_dir = new File(activity.getFilesDir().getParentFile(),
+                                        FULL_EXPORT_SHARED_PREFS_DIR_NAME).getAbsolutePath();
 
             FullImportLog.info("restore destinations: import_id=" + import_id +
                                " dbs_dir=" + dbs_dir +
                                " vfs_dir=" + vfs_dir +
-                               " files_dir=" + app_files_directory);
+                               " files_dir=" + app_files_directory +
+                               " prefs_dir=" + prefs_dir);
 
             // delete the OLD -shm/-wal side files and the old intermediate tox
             // save first: they belong to the OLD data and would corrupt the
@@ -359,6 +369,12 @@ public class HelperFullImport
             delete_quietly(new File(vfs_dir + "/" + MAIN_VFS_NAME + DB_SHM_EXT));
             delete_quietly(new File(vfs_dir + "/" + MAIN_VFS_NAME + DB_WAL_EXT));
             delete_quietly(new File(app_files_directory + "/" + "savedata.tox.mid.save"));
+
+            // Delete the OLD extra preference XML files before the imported
+            // settings are applied. If the zip contains new copies, they are
+            // written below; if it does not, the old files stay deleted.
+            delete_quietly(new File(prefs_dir + "/" + FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME));
+            delete_quietly(new File(prefs_dir + "/" + FULL_EXPORT_PREF_LINGVER_FILENAME));
 
             // stream every entry straight into its final location
             int restore_entry_count = 0;
@@ -384,7 +400,7 @@ public class HelperFullImport
                     continue;
                 }
 
-                String dest_dir = dest_dir_for_entry(name, dbs_dir, vfs_dir);
+                String dest_dir = dest_dir_for_entry(name, dbs_dir, vfs_dir, prefs_dir);
                 if (dest_dir == null)
                 {
                     // settings.json (already handled) or an unknown file -> skip
@@ -534,7 +550,7 @@ public class HelperFullImport
      * Returns null for entries that are not data files (settings.json or
      * unknown files), which are skipped.
      */
-    private static String dest_dir_for_entry(String name, String dbs_dir, String vfs_dir)
+    private static String dest_dir_for_entry(String name, String dbs_dir, String vfs_dir, String prefs_dir)
     {
         if ((MAIN_DB_NAME.equals(name)) || (MAIN_DB_NAME + DB_SHM_EXT).equals(name) ||
             (MAIN_DB_NAME + DB_WAL_EXT).equals(name))
@@ -549,6 +565,11 @@ public class HelperFullImport
         if (("savedata.tox".equals(name)) || ("savedata.tox.mid.save".equals(name)))
         {
             return app_files_directory;
+        }
+        if ((FULL_EXPORT_PREF_EMOJI_RECENT_FILENAME.equals(name)) ||
+            (FULL_EXPORT_PREF_LINGVER_FILENAME.equals(name)))
+        {
+            return prefs_dir;
         }
         return null;
     }
@@ -574,6 +595,17 @@ public class HelperFullImport
 
         try
         {
+            // Make sure the destination directory exists. This is needed for
+            // preference files and for nested outgoing file-transfer paths.
+            File parent_dir = dest_file.getParentFile();
+            if (parent_dir != null)
+            {
+                if ((!parent_dir.exists()) && (!parent_dir.mkdirs()))
+                {
+                    throw new Exception("could not create destination directory: " + parent_dir.getAbsolutePath());
+                }
+            }
+
             out = new FileOutputStream(dest_file);
             byte[] buffer = new byte[FULL_EXPORT_COPY_BUFFER_BYTES];
             int bytes_read;
