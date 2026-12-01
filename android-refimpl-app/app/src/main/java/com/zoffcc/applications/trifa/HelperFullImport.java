@@ -613,9 +613,10 @@ public class HelperFullImport
 
     /**
      * Outgoing zip entries must stay below the outgoing directory.
-     * Reject absolute paths, backslashes, drive letters, empty path parts,
-     * "." and ".." parts, and NUL characters. This prevents a crafted zip
-     * from writing outside the outgoing directory during import.
+     * Reject absolute paths, backslashes, empty path parts, "." and ".."
+     * parts, and NUL characters. This prevents a crafted zip from writing
+     * outside the outgoing directory during import. Colons are allowed,
+     * because Android filenames may contain them.
      */
     private static boolean is_safe_outgoing_entry_name(String name)
     {
@@ -639,7 +640,7 @@ public class HelperFullImport
             {
                 return false;
             }
-            if (relative.contains("\\") || relative.contains(":") || relative.contains("\0"))
+            if (relative.contains("\\") || relative.contains("\0"))
             {
                 return false;
             }
