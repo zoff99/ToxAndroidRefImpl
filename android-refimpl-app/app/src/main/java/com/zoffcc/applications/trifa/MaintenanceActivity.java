@@ -148,6 +148,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     Button button_set_app_language;
     Button button_sql_vacuum;
     Button button_sql_analyze;
+    Button button_convert_outgoing_paths;
     Button button_fav_emoji_reset;
     Button button_avatar_icons_delete;
     Button button_update_nodelist;
@@ -225,6 +226,7 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
         button_set_app_language = (Button) findViewById(R.id.button_set_app_language);
         button_sql_vacuum = (Button) findViewById(R.id.button_sql_vacuum);
         button_sql_analyze = (Button) findViewById(R.id.button_sql_analyze);
+        button_convert_outgoing_paths = (Button) findViewById(R.id.button_convert_outgoing_paths);
         button_fav_emoji_reset = (Button) findViewById(R.id.button_fav_emoji_reset);
         button_avatar_icons_delete = (Button) findViewById(R.id.button_avatar_icons_delete);
         button_update_nodelist = (Button) findViewById(R.id.button_update_nodelist);
@@ -399,6 +401,22 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
                 catch (Exception e)
                 {
                     e.printStackTrace();
+                }
+            }
+        });
+
+        button_convert_outgoing_paths.setOnClickListener(new View.OnClickListener()
+        {
+            @Override
+            public void onClick(View v)
+            {
+                try
+                {
+                    confirm_convert_outgoing_paths();
+                }
+                catch (Exception e)
+                {
+                    Log.e(TAG, "convert outgoing paths button failed", e);
                 }
             }
         });
@@ -1761,6 +1779,43 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
     }
 
     /**
+     * Asks the user before converting outgoing file-transfer paths.
+     * The conversion only changes database path strings, not the files.
+     */
+    private void confirm_convert_outgoing_paths()
+    {
+        try
+        {
+            AlertDialog.Builder builder = new AlertDialog.Builder(MaintenanceActivity.this);
+            builder.setTitle(R.string.outgoing_path_migration_confirm_title);
+            builder.setMessage(R.string.outgoing_path_migration_confirm_message);
+
+            builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener()
+            {
+                public void onClick(DialogInterface dialog, int id)
+                {
+                    try
+                    {
+                        new convert_outgoing_paths_async_task(MaintenanceActivity.this).execute();
+                    }
+                    catch (Exception e)
+                    {
+                        Log.e(TAG, "could not start outgoing path conversion", e);
+                    }
+                }
+            });
+            builder.setNegativeButton(R.string.cancel, null);
+
+            AlertDialog dialog = builder.create();
+            dialog.show();
+        }
+        catch (Exception e)
+        {
+            Log.e(TAG, "outgoing path conversion confirmation failed", e);
+        }
+    }
+
+    /**
      * Second confirmation for the full import, with the big red warning
      * icon again. Only after this dialog the file picker is opened.
      */
@@ -2754,6 +2809,117 @@ public class MaintenanceActivity extends AppCompatActivity implements StrongBuil
             else
             {
                 FullImportLog.warn("MaintenanceActivity.onActivityResult full import: importer is null");
+            }
+        }
+    }
+
+    /**
+     * Runs the outgoing path conversion in the background and shows a
+     * simple result dialog when it is done.
+     */
+    private static class convert_outgoing_paths_async_task
+        extends AsyncTask<Void, Void, HelperOutgoingPathMigration.Result>
+    {
+        private final Activity activity;
+        private final ProgressDialog dialog;
+        private Exception error = null;
+
+        convert_outgoing_paths_async_task(Activity activity)
+        {
+            this.activity = activity;
+            this.dialog = new ProgressDialog(activity);
+        }
+
+        @Override
+        protected void onPreExecute()
+        {
+            try
+            {
+                dialog.setMessage(activity.getString(R.string.outgoing_path_migration_running));
+                dialog.setCancelable(false);
+                dialog.show();
+            }
+            catch (Exception e)
+            {
+                Log.e(TAG, "could not show outgoing path conversion progress", e);
+            }
+        }
+
+        @Override
+        protected HelperOutgoingPathMigration.Result doInBackground(Void... args)
+        {
+            try
+            {
+                return HelperOutgoingPathMigration.convert_all_outgoing_paths();
+            }
+            catch (Exception e)
+            {
+                error = e;
+                return null;
+            }
+        }
+
+        @Override
+        protected void onPostExecute(HelperOutgoingPathMigration.Result result)
+        {
+            try
+            {
+                dialog.dismiss();
+            }
+            catch (Exception e)
+            {
+                Log.e(TAG, "could not dismiss outgoing path conversion progress", e);
+            }
+
+            if (activity == null || activity.isFinishing() || activity.isDestroyed())
+            {
+                return;
+            }
+
+            try
+            {
+                AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+                builder.setPositiveButton(android.R.string.ok, null);
+
+                if (error != null)
+                {
+                    String error_message = error.getMessage();
+                    if (error_message == null)
+                    {
+                        error_message = error.toString();
+                    }
+
+                    builder.setTitle(R.string.outgoing_path_migration_error_title);
+                    builder.setMessage(activity.getString(R.string.outgoing_path_migration_error_message,
+                                                        error_message));
+                }
+                else if (result == null)
+                {
+                    builder.setTitle(R.string.outgoing_path_migration_error_title);
+                    builder.setMessage(activity.getString(R.string.outgoing_path_migration_error_message,
+                                                        "unknown error"));
+                }
+                else if (result.total_rows() == 0)
+                {
+                    builder.setTitle(R.string.outgoing_path_migration_result_title);
+                    builder.setMessage(R.string.outgoing_path_migration_nothing);
+                }
+                else
+                {
+                    builder.setTitle(R.string.outgoing_path_migration_result_title);
+                    builder.setMessage(activity.getString(R.string.outgoing_path_migration_result_message,
+                                                        result.friend_filetransfer_rows,
+                                                        result.friend_message_rows,
+                                                        result.group_message_rows,
+                                                        result.total_rows()));
+                }
+
+                AlertDialog dialog = builder.create();
+                dialog.show();
+            }
+            catch (Exception e)
+            {
+                Log.e(TAG, "could not show outgoing path conversion result", e);
             }
         }
     }

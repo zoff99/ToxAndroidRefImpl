@@ -576,6 +576,15 @@
     <string name="layout___set_app_language">set App Language</string>
     <string name="layout___run_vacuum_on_sql_database">run VACUUM on Sql Database</string>
     <string name="layout___run_analyze_on_sql_database">run ANALYZE on Sql Database</string>
+    <string name="layout___convert_outgoing_paths">Convert outgoing file paths to TRIfA</string>
+    <string name="outgoing_path_migration_confirm_title">Convert outgoing file paths</string>
+    <string name="outgoing_path_migration_confirm_message">This changes stored outgoing file-transfer paths for friends and groups from\n\n/com.zoffcc.applications.trifama/files/outgoing/\n\nto\n\n/com.zoffcc.applications.trifa/files/outgoing/\n\nIt does not move or rename files. Conferences are not changed.</string>
+    <string name="outgoing_path_migration_running">Converting outgoing file paths...</string>
+    <string name="outgoing_path_migration_result_title">Outgoing file paths converted</string>
+    <string name="outgoing_path_migration_result_message">Updated database rows:\n\nFriend file transfers: %1$d\nFriend messages: %2$d\nGroup messages: %3$d\n\nTotal: %4$d</string>
+    <string name="outgoing_path_migration_nothing">No outgoing file paths needed conversion.</string>
+    <string name="outgoing_path_migration_error_title">Conversion failed</string>
+    <string name="outgoing_path_migration_error_message">Could not convert outgoing file paths: %1$s</string>
     <string name="layout___reset_favorite_emoji_list">reset favorite Emoji List</string>
     <string name="layout___delete_all_avatar_icons">delete all Avatar Icons</string>
     <string name="layout___update_bootstrapnodes_from_internet">update Bootstrapnodes from Internet</string>

@@ -67,6 +67,17 @@
                 android:textSize="14sp"/>
 
             <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/button_convert_outgoing_paths"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="20dp"
+                android:layout_marginRight="20dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/rounded_orange_dark_bg"
+                android:text="@string/layout___convert_outgoing_paths"
+                android:textSize="14sp"/>
+
+            <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/button_fav_emoji_reset"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
