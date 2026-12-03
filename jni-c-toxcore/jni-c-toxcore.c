@@ -234,6 +234,35 @@ long audio_buffer_pcm_2_size = 0;
 
 uint8_t global_av_call_active = 0;
 
+/* ---------------------------------------------------------------------
+ * Two simultaneous calls: friend number -> call slot mapping.
+ *
+ * Java owns this table. It tells us "friend X is call slot 0/1" when a
+ * call starts and clears it (slot = -1) when the call ends. All the
+ * native buffers below are indexed by that slot.
+ *
+ * An unknown friend maps to slot 0, which is exactly the old single
+ * call behavior, so nothing changes as long as only one call exists.
+ * --------------------------------------------------------------------- */
+#define JNI_MAX_CALLS 2
+
+static volatile int32_t call_slot_friend[JNI_MAX_CALLS] = { -1, -1 };
+
+static int slot_for_friend(uint32_t friend_number)
+{
+    int i;
+
+    for (i = 0; i < JNI_MAX_CALLS; i++)
+    {
+        if (call_slot_friend[i] == (int32_t)friend_number)
+        {
+            return i;
+        }
+    }
+
+    return 0;
+}
+
 int audio_play_volume_percent_c = 10;
 float volumeMultiplier = -20.0f;
 
@@ -2672,6 +2701,38 @@ void android_toxav_callback_video_receive_frame_h264_cb(uint32_t friend_number, 
                                     );
 }
 
+
+/*
+ * Java: "friend_number now uses call slot 'slot'".
+ * slot == -1 removes the friend from the table (call ended).
+ */
+JNIEXPORT void JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1slot(JNIEnv *env, jobject thiz, jlong friend_number,
+        jint slot)
+{
+    TRACE_LOGGER();
+
+    if ((slot >= 0) && (slot < JNI_MAX_CALLS))
+    {
+        call_slot_friend[slot] = (int32_t)friend_number;
+        dbg(9, "set_call_slot:slot=%d friend=%d", (int)slot, (int)friend_number);
+        return;
+    }
+
+    if (slot == -1)
+    {
+        int i;
+
+        for (i = 0; i < JNI_MAX_CALLS; i++)
+        {
+            if (call_slot_friend[i] == (int32_t)friend_number)
+            {
+                call_slot_friend[i] = -1;
+                dbg(9, "set_call_slot:cleared slot=%d friend=%d", i, (int)friend_number);
+            }
+        }
+    }
+}
 
 JNIEXPORT void JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_set_1av_1call_1status(JNIEnv *env, jobject thiz, jint status)
