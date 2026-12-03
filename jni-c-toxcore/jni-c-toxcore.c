@@ -248,6 +248,18 @@ uint8_t global_av_call_active = 0;
 
 static volatile int32_t call_slot_friend[JNI_MAX_CALLS] = { -1, -1 };
 
+/* One incoming video buffer per call slot. Slot 0 is the buffer that
+ * video_buffer_1 points to, so old code keeps working unchanged. */
+typedef struct video_in_slot_s
+{
+    uint8_t *buf;
+    long size;
+    int width;
+    int height;
+} video_in_slot_t;
+
+static video_in_slot_t video_in_slot[JNI_MAX_CALLS];
+
 static int slot_for_friend(uint32_t friend_number)
 {
     int i;
@@ -2779,36 +2791,77 @@ void change_audio_volume_pcm(int16_t *buf, size_t num_samples)
 // ----- get video buffer from Java -----
 // ----- get video buffer from Java -----
 // ----- get video buffer from Java -----
+/*
+ * Java hands us the direct ByteBuffer for the incoming video of one call
+ * slot. Setting slot 0 also updates the old video_buffer_1 globals, so
+ * every existing reader keeps working.
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot(JNIEnv *env, jobject thiz,
+        jobject buffer, jint frame_width_px, jint frame_height_px, jint slot)
+{
+    TRACE_LOGGER();
+
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return 0;
+    }
+
+    JNIEnv *jnienv2;
+    jnienv2 = jni_getenv();
+
+    if (buffer == NULL)
+    {
+        video_in_slot[slot].buf = NULL;
+        video_in_slot[slot].size = 0;
+        video_in_slot[slot].width = 0;
+        video_in_slot[slot].height = 0;
+
+        if (slot == 0)
+        {
+            video_buffer_1 = NULL;
+            video_buffer_1_size = 0;
+        }
+
+        return 0;
+    }
+
+    uint8_t *buf = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer);
+    jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer);
+
+    video_in_slot[slot].buf = buf;
+    video_in_slot[slot].size = (long)capacity;
+    video_in_slot[slot].width = (int)frame_width_px;
+    video_in_slot[slot].height = (int)frame_height_px;
+
+    dbg(9, "set_JNI_video_buffer_slot:slot=%d buf=%p size=%d w=%d h=%d",
+        (int)slot, buf, (int)capacity, (int)frame_width_px, (int)frame_height_px);
+
+    if (slot == 0)
+    {
+        video_buffer_1 = buf;
+        video_buffer_1_size = (long)capacity;
+        video_buffer_1_width = (int)frame_width_px;
+        video_buffer_1_height = (int)frame_height_px;
+        video_buffer_1_y_size = (int)(frame_width_px * frame_height_px);
+        video_buffer_1_u_size = (int)(video_buffer_1_y_size / 4);
+        video_buffer_1_v_size = (int)(video_buffer_1_y_size / 4);
+        video_buffer_1_u = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size);
+        video_buffer_1_v = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size + video_buffer_1_u_size);
+    }
+
+    return (jlong)capacity;
+}
+
+/* Old single call entry point, kept so nothing breaks: it is slot 0. */
 JNIEXPORT jlong JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer(JNIEnv *env, jobject thiz, jobject buffer,
         jint frame_width_px, jint frame_height_px)
 {
     TRACE_LOGGER();
-    JNIEnv *jnienv2;
-    jnienv2 = jni_getenv();
-    // jclass cls = (*jnienv2)->GetObjectClass(jnienv2, buffer);
-    // jmethodID mid = (*jnienv2)->GetMethodID(jnienv2, cls, "limit", "(I)Ljava/nio/Buffer;");
-    video_buffer_1 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer);
-    jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer);
-    video_buffer_1_size = (long)capacity;
-    video_buffer_1_width = (int)frame_width_px;
-    video_buffer_1_height = (int)frame_height_px;
-    video_buffer_1_y_size = (int)(frame_width_px * frame_height_px);
-    video_buffer_1_u_size = (int)(video_buffer_1_y_size / 4);
-    video_buffer_1_v_size = (int)(video_buffer_1_y_size / 4);
-    video_buffer_1_u = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size);
-    video_buffer_1_v = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size + video_buffer_1_u_size);
-    int written = 0;
-    // (*jnienv2)->CallObjectMethod(jnienv2, buffer, mid, written);
-    return written;
+    return Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot(env, thiz, buffer,
+            frame_width_px, frame_height_px, 0);
 }
-// ----- get video buffer from Java -----
-// ----- get video buffer from Java -----
-// ----- get video buffer from Java -----
-
-
-
-
 
 // ----- get video buffer 2 from Java -----
 // ----- get video buffer 2 from Java -----
