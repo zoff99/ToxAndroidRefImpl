@@ -260,6 +260,23 @@ typedef struct video_in_slot_s
 
 static video_in_slot_t video_in_slot[JNI_MAX_CALLS];
 
+/* Per call incoming audio info. The old global_* values below are kept as
+ * "slot 0" aliases so existing single call readers do not change. */
+typedef struct audio_in_slot_s
+{
+    uint64_t last_pts;
+    uint32_t sample_rate;
+    uint32_t channels;
+    int32_t friend_number;
+    int play_gain_percent;
+} audio_in_slot_t;
+
+static audio_in_slot_t audio_in_slot[JNI_MAX_CALLS] =
+{
+    { 0, 48000, 1, -1, 100 },
+    { 0, 48000, 1, -1, 100 }
+};
+
 static int slot_for_friend(uint32_t friend_number)
 {
     int i;
@@ -2606,13 +2623,20 @@ void toxav_audio_receive_frame_cb_(ToxAV *av, uint32_t friend_number, const int1
         videocall_audio_alloc_peer_buffer();
     }
 
-    // TODO: check that incoming audio is actually coming from the correct friend!
-    //if (global_videocall_audio_acitve_num == -1)
-    //{
-    global_videocall_audio_acitve_num = friend_number;
-    //}
-    global_videocall_audio_sample_rate = sampling_rate;
-    global_videocall_audio_channels = channels;
+    /* Which call does this audio belong to? Java told us with set_call_slot(). */
+    const int slot = slot_for_friend(friend_number);
+
+    audio_in_slot[slot].friend_number = (int32_t)friend_number;
+    audio_in_slot[slot].sample_rate = sampling_rate;
+    audio_in_slot[slot].channels = channels;
+
+    if (slot == 0)
+    {
+        /* old single call globals, kept in sync for slot 0 */
+        global_videocall_audio_acitve_num = friend_number;
+        global_videocall_audio_sample_rate = sampling_rate;
+        global_videocall_audio_channels = channels;
+    }
 
     pthread_mutex_unlock(&group_audio___mutex);
 
@@ -2623,8 +2647,14 @@ void toxav_audio_receive_frame_cb_(ToxAV *av, uint32_t friend_number, const int1
     //    sampling_rate,
     //    channels);
 
-    global_call_audio_last_pts = 0;
-    videocall_audio_add_buffer(pcm, (sample_count * channels));
+    audio_in_slot[slot].last_pts = 0;
+
+    if (slot == 0)
+    {
+        global_call_audio_last_pts = 0;
+    }
+
+    videocall_audio_add_buffer_slot(pcm, (sample_count * channels), slot);
     pthread_mutex_unlock(&group_audio___mutex);
 #ifdef JAVA_LINUX
     if (sampling_rate > 0)
@@ -2648,13 +2678,20 @@ void toxav_audio_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, const 
         videocall_audio_alloc_peer_buffer();
     }
 
-    // TODO: check that incoming audio is actually coming from the correct friend!
-    //if (global_videocall_audio_acitve_num == -1)
-    //{
-    global_videocall_audio_acitve_num = friend_number;
-    //}
-    global_videocall_audio_sample_rate = sampling_rate;
-    global_videocall_audio_channels = channels;
+    /* Which call does this audio belong to? Java told us with set_call_slot(). */
+    const int slot = slot_for_friend(friend_number);
+
+    audio_in_slot[slot].friend_number = (int32_t)friend_number;
+    audio_in_slot[slot].sample_rate = sampling_rate;
+    audio_in_slot[slot].channels = channels;
+
+    if (slot == 0)
+    {
+        /* old single call globals, kept in sync for slot 0 */
+        global_videocall_audio_acitve_num = friend_number;
+        global_videocall_audio_sample_rate = sampling_rate;
+        global_videocall_audio_channels = channels;
+    }
 
     pthread_mutex_unlock(&group_audio___mutex);
 
@@ -2665,8 +2702,14 @@ void toxav_audio_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, const 
     //    sampling_rate,
     //    channels);
 
-    global_call_audio_last_pts = pts;
-    videocall_audio_add_buffer(pcm, (sample_count * channels));
+    audio_in_slot[slot].last_pts = pts;
+
+    if (slot == 0)
+    {
+        global_call_audio_last_pts = pts;
+    }
+
+    videocall_audio_add_buffer_slot(pcm, (sample_count * channels), slot);
     pthread_mutex_unlock(&group_audio___mutex);
 #ifdef JAVA_LINUX
     if (sampling_rate > 0)
