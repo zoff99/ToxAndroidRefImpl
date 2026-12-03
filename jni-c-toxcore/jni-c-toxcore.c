@@ -234,6 +234,81 @@ long audio_buffer_pcm_2_size = 0;
 
 uint8_t global_av_call_active = 0;
 
+/* ---------------------------------------------------------------------
+ * Two simultaneous calls: friend number -> call slot mapping.
+ *
+ * Java owns this table. It tells us "friend X is call slot 0/1" when a
+ * call starts and clears it (slot = -1) when the call ends. All the
+ * native buffers below are indexed by that slot.
+ *
+ * An unknown friend maps to slot 0, which is exactly the old single
+ * call behavior, so nothing changes as long as only one call exists.
+ * --------------------------------------------------------------------- */
+#define JNI_MAX_CALLS 2
+
+static volatile int32_t call_slot_friend[JNI_MAX_CALLS] = { -1, -1 };
+
+/* One incoming video buffer per call slot. Slot 0 is the buffer that
+ * video_buffer_1 points to, so old code keeps working unchanged. */
+typedef struct video_in_slot_s
+{
+    uint8_t *buf;
+    long size;
+    int width;
+    int height;
+} video_in_slot_t;
+
+static video_in_slot_t video_in_slot[JNI_MAX_CALLS];
+
+/* Java can hand us a new direct ByteBuffer (or take it away) at any
+ * moment, while a toxav callback thread is copying a frame into the old
+ * one. Two things keep that safe:
+ *
+ *  - a global reference per slot, so the ByteBuffer object (and with it
+ *    its native memory) stays alive until WE release it, even if Java
+ *    already dropped its own reference
+ *  - one mutex around "change the pointer" and "write into the pointer",
+ *    so a copy can never run against a buffer that is being replaced
+ *
+ * The Java callbacks are always called OUTSIDE this mutex. */
+static jobject video_in_slot_ref[JNI_MAX_CALLS] = { NULL, NULL };
+static pthread_mutex_t video_slot_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Per call incoming audio info. The old global_* values below are kept as
+ * "slot 0" aliases so existing single call readers do not change. */
+typedef struct audio_in_slot_s
+{
+    uint64_t last_pts;
+    uint32_t sample_rate;
+    uint32_t channels;
+    int32_t friend_number;
+    int play_gain_percent;
+} audio_in_slot_t;
+
+/* scratch buffer used to mix the second call into the first one */
+static int16_t *videocall_mix_buf = NULL;
+
+static audio_in_slot_t audio_in_slot[JNI_MAX_CALLS] =
+{
+    { 0, 48000, 1, -1, 100 },
+    { 0, 48000, 1, -1, 100 }
+};
+
+static int slot_for_friend(uint32_t friend_number)
+{
+    int i;
+
+    for (i = 0; i < JNI_MAX_CALLS; i++)
+    {
+        if (call_slot_friend[i] == (int32_t)friend_number)
+        {
+            return i;
+        }
+    }
+
+    return 0;
+}
+
 int audio_play_volume_percent_c = 10;
 float volumeMultiplier = -20.0f;
 
@@ -436,12 +511,18 @@ void android_logger(int level, const char *logtext);
 jstring c_safe_string_from_java(const char *instr, size_t len);
 
 void videocall_audio_alloc_peer_buffer();
+static int videocall_audio_pipe_ready(int slot);
 void videocall_audio_free_peer_buffer();
 void videocall_audio_clear_peer_buffer();
+void videocall_audio_clear_peer_buffer_slot(int slot);
 uint32_t videocall_audio_get_samples_in_buffer();
+uint32_t videocall_audio_get_samples_in_buffer_slot(int slot);
 uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count);
+uint32_t videocall_audio_any_have_sample_count_in_buffer_count_slot(uint32_t sample_count, int slot);
 void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples);
+void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, int slot);
 void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer);
+void videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot);
 int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_output, int channles, int sample_rate, int send_empty_buffer);
 
 int16_t *upsample_to_48khz(int16_t *pcm, size_t sample_count, uint8_t channels, uint32_t sampling_rate, uint32_t *sample_count_new);
@@ -775,7 +856,27 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
                 int local_discovery_enabled_, const uint8_t *passphrase, size_t passphrase_len,
                 int enable_ipv6, int force_udp_mode)
 {
-    if (pthread_mutex_init(&group_audio___mutex, NULL) != 0)
+    /* The audio mutex is also held while we call into Java (the playback
+     * callback). Java may call back into JNI on the SAME thread, for
+     * example set_call_slot() when a call ends. With a normal mutex that
+     * is an instant deadlock, so make it recursive. */
+    pthread_mutexattr_t audio_mutex_attr;
+
+    if (pthread_mutexattr_init(&audio_mutex_attr) != 0)
+    {
+        return NULL;
+    }
+
+    if (pthread_mutexattr_settype(&audio_mutex_attr, PTHREAD_MUTEX_RECURSIVE) != 0)
+    {
+        pthread_mutexattr_destroy(&audio_mutex_attr);
+        return NULL;
+    }
+
+    const int audio_mutex_res = pthread_mutex_init(&group_audio___mutex, &audio_mutex_attr);
+    pthread_mutexattr_destroy(&audio_mutex_attr);
+
+    if (audio_mutex_res != 0)
     {
         return NULL;
     }
@@ -1505,18 +1606,71 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *reserved)
     return JNI_VERSION_1_6;
 }
 
+JNIEnv *AttachJava();
+
 JNIEnv *jni_getenv()
 {
-    JNIEnv *env_this;
-    (*cachedJVM)->GetEnv(cachedJVM, (void **) &env_this, JNI_VERSION_1_6);
-    return env_this;
+    JNIEnv *env_this = NULL;
+
+    if (cachedJVM == NULL)
+    {
+        return NULL;
+    }
+
+    /* env_this used to be uninitialized: if GetEnv failed (thread not
+     * attached, wrong JNI version) we returned a random stack value and
+     * the caller dereferenced it. That is a native crash. */
+    const jint res = (*cachedJVM)->GetEnv(cachedJVM, (void **) &env_this, JNI_VERSION_1_6);
+
+    if (res == JNI_OK)
+    {
+        return env_this;
+    }
+
+    if (res == JNI_EDETACHED)
+    {
+        /* a toxcore thread that was never attached: attach it now, it
+         * stays attached for the lifetime of the thread */
+        return AttachJava();
+    }
+
+    return NULL;
+}
+
+/*
+ * A Java callback that throws leaves a PENDING EXCEPTION on the JNIEnv.
+ * The next JNI call on that thread then aborts the whole process with
+ * "JNI DETECTED ERROR IN APPLICATION: ... with pending exception"
+ * (this is checked even harder when -Xcheck:jni is on).
+ *
+ * Every AV callback below therefore clears a pending exception right
+ * after the call. The Java side logs its own errors, one bad frame must
+ * never take the tox thread down.
+ */
+static void jni_clear_pending_exception(JNIEnv *env)
+{
+    if (env == NULL)
+    {
+        return;
+    }
+
+    if ((*env)->ExceptionCheck(env) == JNI_TRUE)
+    {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
 }
 
 
 JNIEnv *AttachJava()
 {
     JavaVMAttachArgs args = {JNI_VERSION_1_6, 0, 0};
-    JNIEnv *java;
+    JNIEnv *java = NULL;
+
+    if (cachedJVM == NULL)
+    {
+        return NULL;
+    }
 #ifdef JAVA_LINUX
     (*cachedJVM)->AttachCurrentThread(cachedJVM, (void **)&java, &args);
 #else
@@ -2471,8 +2625,17 @@ void android_toxav_callback_call_state_cb(uint32_t friend_number, uint32_t state
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_state_cb_method, (jlong)(unsigned long long)friend_number, (jint)state);
+    jni_clear_pending_exception(jnienv2);
+
 }
 void toxav_call_state_cb_(ToxAV *av, uint32_t friend_number, uint32_t state, void *user_data)
 {
@@ -2483,9 +2646,18 @@ void android_toxav_callback_bit_rate_status_cb(uint32_t friend_number, uint32_t 
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_bit_rate_status_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)audio_bit_rate, (jlong)(unsigned long long)video_bit_rate);
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void toxav_bit_rate_status_cb_(ToxAV *av, uint32_t friend_number, uint32_t audio_bit_rate, uint32_t video_bit_rate,
@@ -2500,9 +2672,18 @@ void android_toxav_callback_call_comm_cb(uint32_t friend_number, TOXAV_CALL_COMM
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_comm_cb_method, (jlong)friend_number,
                                      (jlong)comm_value, (jlong)comm_number);
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void toxav_call_comm_cb_(ToxAV *av, uint32_t friend_number, TOXAV_CALL_COMM_INFO comm_value,
@@ -2517,12 +2698,21 @@ void android_toxav_callback_audio_receive_frame_cb(uint32_t friend_number, size_
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_audio_receive_frame_cb_method,
                                      (jlong)(unsigned long long)friend_number,
                                      (jlong)sample_count, (jint)channels,
                                      (jlong)sampling_rate
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void android_toxav_callback_audio_receive_frame_pts_cb(uint32_t friend_number, size_t sample_count, uint8_t channels,
@@ -2530,6 +2720,13 @@ void android_toxav_callback_audio_receive_frame_pts_cb(uint32_t friend_number, s
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_audio_receive_frame_pts_cb_method,
                                      (jlong)(unsigned long long)friend_number,
@@ -2537,6 +2734,8 @@ void android_toxav_callback_audio_receive_frame_pts_cb(uint32_t friend_number, s
                                      (jlong)sampling_rate,
                                      (jlong)(unsigned long long)pts
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 /**
@@ -2560,13 +2759,20 @@ void toxav_audio_receive_frame_cb_(ToxAV *av, uint32_t friend_number, const int1
         videocall_audio_alloc_peer_buffer();
     }
 
-    // TODO: check that incoming audio is actually coming from the correct friend!
-    //if (global_videocall_audio_acitve_num == -1)
-    //{
-    global_videocall_audio_acitve_num = friend_number;
-    //}
-    global_videocall_audio_sample_rate = sampling_rate;
-    global_videocall_audio_channels = channels;
+    /* Which call does this audio belong to? Java told us with set_call_slot(). */
+    const int slot = slot_for_friend(friend_number);
+
+    audio_in_slot[slot].friend_number = (int32_t)friend_number;
+    audio_in_slot[slot].sample_rate = (sampling_rate > 0) ? sampling_rate : 48000;
+    audio_in_slot[slot].channels = (channels > 0) ? channels : 1;
+
+    if (slot == 0)
+    {
+        /* old single call globals, kept in sync for slot 0 */
+        global_videocall_audio_acitve_num = friend_number;
+        global_videocall_audio_sample_rate = (sampling_rate > 0) ? (int)sampling_rate : 48000;
+        global_videocall_audio_channels = (channels > 0) ? (int)channels : 1;
+    }
 
     pthread_mutex_unlock(&group_audio___mutex);
 
@@ -2577,8 +2783,14 @@ void toxav_audio_receive_frame_cb_(ToxAV *av, uint32_t friend_number, const int1
     //    sampling_rate,
     //    channels);
 
-    global_call_audio_last_pts = 0;
-    videocall_audio_add_buffer(pcm, (sample_count * channels));
+    audio_in_slot[slot].last_pts = 0;
+
+    if (slot == 0)
+    {
+        global_call_audio_last_pts = 0;
+    }
+
+    videocall_audio_add_buffer_slot(pcm, (sample_count * channels), slot);
     pthread_mutex_unlock(&group_audio___mutex);
 #ifdef JAVA_LINUX
     if (sampling_rate > 0)
@@ -2602,13 +2814,20 @@ void toxav_audio_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, const 
         videocall_audio_alloc_peer_buffer();
     }
 
-    // TODO: check that incoming audio is actually coming from the correct friend!
-    //if (global_videocall_audio_acitve_num == -1)
-    //{
-    global_videocall_audio_acitve_num = friend_number;
-    //}
-    global_videocall_audio_sample_rate = sampling_rate;
-    global_videocall_audio_channels = channels;
+    /* Which call does this audio belong to? Java told us with set_call_slot(). */
+    const int slot = slot_for_friend(friend_number);
+
+    audio_in_slot[slot].friend_number = (int32_t)friend_number;
+    audio_in_slot[slot].sample_rate = (sampling_rate > 0) ? sampling_rate : 48000;
+    audio_in_slot[slot].channels = (channels > 0) ? channels : 1;
+
+    if (slot == 0)
+    {
+        /* old single call globals, kept in sync for slot 0 */
+        global_videocall_audio_acitve_num = friend_number;
+        global_videocall_audio_sample_rate = (sampling_rate > 0) ? (int)sampling_rate : 48000;
+        global_videocall_audio_channels = (channels > 0) ? (int)channels : 1;
+    }
 
     pthread_mutex_unlock(&group_audio___mutex);
 
@@ -2619,8 +2838,14 @@ void toxav_audio_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, const 
     //    sampling_rate,
     //    channels);
 
-    global_call_audio_last_pts = pts;
-    videocall_audio_add_buffer(pcm, (sample_count * channels));
+    audio_in_slot[slot].last_pts = pts;
+
+    if (slot == 0)
+    {
+        global_call_audio_last_pts = pts;
+    }
+
+    videocall_audio_add_buffer_slot(pcm, (sample_count * channels), slot);
     pthread_mutex_unlock(&group_audio___mutex);
 #ifdef JAVA_LINUX
     if (sampling_rate > 0)
@@ -2640,12 +2865,21 @@ void android_toxav_callback_video_receive_frame_cb(uint32_t friend_number, uint1
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_video_receive_frame_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)width, (jlong)(unsigned long long)height,
                                      (jlong)(unsigned long long)ystride,
                                      (jlong)(unsigned long long)ustride, (jlong)(unsigned long long)vstride
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void android_toxav_callback_video_receive_frame_pts_cb(uint32_t friend_number, uint16_t width, uint16_t height,
@@ -2653,6 +2887,13 @@ void android_toxav_callback_video_receive_frame_pts_cb(uint32_t friend_number, u
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_video_receive_frame_pts_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)width, (jlong)(unsigned long long)height,
@@ -2660,18 +2901,133 @@ void android_toxav_callback_video_receive_frame_pts_cb(uint32_t friend_number, u
                                      (jlong)(unsigned long long)ustride, (jlong)(unsigned long long)vstride,
                                      (jlong)(unsigned long long)pts
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void android_toxav_callback_video_receive_frame_h264_cb(uint32_t friend_number, uint32_t buf_size)
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_video_receive_frame_h264_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)buf_size
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
+
+/*
+ * Java: "friend_number now uses call slot 'slot'".
+ * slot == -1 removes the friend from the table (call ended).
+ */
+/*
+ * Java: playback volume of one call, 0..100 percent. Applied before the
+ * two calls are mixed, so muting one call does not touch the other one.
+ */
+JNIEXPORT void JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1audio_1play_1gain(JNIEnv *env, jobject thiz,
+        jint slot, jint percent)
+{
+    TRACE_LOGGER();
+
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    if ((percent < 0) || (percent > 100))
+    {
+        return;
+    }
+
+    audio_in_slot[slot].play_gain_percent = (int)percent;
+}
+
+JNIEXPORT void JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1slot(JNIEnv *env, jobject thiz, jlong friend_number,
+        jint slot)
+{
+    TRACE_LOGGER();
+
+    /* Tox friend numbers are uint32, -1 is our "no call" marker. */
+    if ((friend_number < 0) || (friend_number > 0xffffffffLL))
+    {
+        return;
+    }
+
+    if ((slot >= 0) && (slot < JNI_MAX_CALLS))
+    {
+        int i;
+
+        pthread_mutex_lock(&group_audio___mutex);
+
+        /* One friend must never own two slots, that would mix his audio
+         * with itself and route his video to the wrong tile. */
+        for (i = 0; i < JNI_MAX_CALLS; i++)
+        {
+            if ((i != slot) && (call_slot_friend[i] == (int32_t)friend_number))
+            {
+                call_slot_friend[i] = -1;
+                videocall_audio_clear_peer_buffer_slot(i);
+            }
+        }
+
+        if (call_slot_friend[slot] != (int32_t)friend_number)
+        {
+            /* a new call in this slot starts with an empty pipe */
+            videocall_audio_clear_peer_buffer_slot(slot);
+            audio_in_slot[slot].last_pts = 0;
+        }
+
+        call_slot_friend[slot] = (int32_t)friend_number;
+        audio_in_slot[slot].friend_number = (int32_t)friend_number;
+
+        pthread_mutex_unlock(&group_audio___mutex);
+
+        dbg(9, "set_call_slot:slot=%d friend=%d", (int)slot, (int)friend_number);
+        return;
+    }
+
+    if (slot == -1)
+    {
+        int i;
+
+        pthread_mutex_lock(&group_audio___mutex);
+
+        for (i = 0; i < JNI_MAX_CALLS; i++)
+        {
+            if (call_slot_friend[i] == (int32_t)friend_number)
+            {
+                call_slot_friend[i] = -1;
+
+                /* forget the audio of the call that just ended, so it
+                 * cannot be mixed into the call that is still running */
+                audio_in_slot[i].friend_number = -1;
+                audio_in_slot[i].last_pts = 0;
+                audio_in_slot[i].play_gain_percent = 100;
+                videocall_audio_clear_peer_buffer_slot(i);
+
+                if (i == 0)
+                {
+                    global_videocall_audio_acitve_num = -1;
+                }
+
+                dbg(9, "set_call_slot:cleared slot=%d friend=%d", i, (int)friend_number);
+            }
+        }
+
+        pthread_mutex_unlock(&group_audio___mutex);
+    }
+}
 
 JNIEXPORT void JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_set_1av_1call_1status(JNIEnv *env, jobject thiz, jint status)
@@ -2718,36 +3074,116 @@ void change_audio_volume_pcm(int16_t *buf, size_t num_samples)
 // ----- get video buffer from Java -----
 // ----- get video buffer from Java -----
 // ----- get video buffer from Java -----
+/*
+ * Java hands us the direct ByteBuffer for the incoming video of one call
+ * slot. Setting slot 0 also updates the old video_buffer_1 globals, so
+ * every existing reader keeps working.
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot(JNIEnv *env, jobject thiz,
+        jobject buffer, jint frame_width_px, jint frame_height_px, jint slot)
+{
+    TRACE_LOGGER();
+
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return 0;
+    }
+
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if (jnienv2 == NULL)
+    {
+        return 0;
+    }
+
+    uint8_t *buf = NULL;
+    jlong capacity = 0;
+    jobject new_ref = NULL;
+
+    if (buffer != NULL)
+    {
+        buf = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer);
+        capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer);
+
+        if ((buf == NULL) || (capacity <= 0))
+        {
+            /* not a direct buffer, or an empty one: treat it as "no buffer"
+             * instead of storing a pointer we must not write into */
+            dbg(0, "set_JNI_video_buffer_slot:slot=%d not a usable direct buffer", (int)slot);
+            buf = NULL;
+            capacity = 0;
+        }
+        else
+        {
+            /* keep the buffer alive until we replace it ourselves */
+            new_ref = (*jnienv2)->NewGlobalRef(jnienv2, buffer);
+
+            if (new_ref == NULL)
+            {
+                dbg(0, "set_JNI_video_buffer_slot:slot=%d NewGlobalRef failed", (int)slot);
+                return 0;
+            }
+        }
+    }
+
+    jobject old_ref = NULL;
+
+    pthread_mutex_lock(&video_slot_mutex);
+
+    old_ref = video_in_slot_ref[slot];
+    video_in_slot_ref[slot] = new_ref;
+
+    video_in_slot[slot].buf = buf;
+    video_in_slot[slot].size = (long)capacity;
+    video_in_slot[slot].width = (int)frame_width_px;
+    video_in_slot[slot].height = (int)frame_height_px;
+
+    if (slot == 0)
+    {
+        video_buffer_1 = buf;
+        video_buffer_1_size = (long)capacity;
+        video_buffer_1_width = (int)frame_width_px;
+        video_buffer_1_height = (int)frame_height_px;
+        video_buffer_1_y_size = (int)((long)frame_width_px * frame_height_px);
+        video_buffer_1_u_size = (int)(video_buffer_1_y_size / 4);
+        video_buffer_1_v_size = (int)(video_buffer_1_y_size / 4);
+
+        if (buf != NULL)
+        {
+            video_buffer_1_u = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size);
+            video_buffer_1_v = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size + video_buffer_1_u_size);
+        }
+        else
+        {
+            video_buffer_1_u = NULL;
+            video_buffer_1_v = NULL;
+        }
+    }
+
+    pthread_mutex_unlock(&video_slot_mutex);
+
+    /* only now the old buffer can go away, no copy can be using it */
+    if (old_ref != NULL)
+    {
+        (*jnienv2)->DeleteGlobalRef(jnienv2, old_ref);
+    }
+
+    dbg(9, "set_JNI_video_buffer_slot:slot=%d buf=%p size=%d w=%d h=%d",
+        (int)slot, buf, (int)capacity, (int)frame_width_px, (int)frame_height_px);
+
+    return (jlong)capacity;
+}
+
+/* Old single call entry point, kept so nothing breaks: it is slot 0. */
 JNIEXPORT jlong JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer(JNIEnv *env, jobject thiz, jobject buffer,
         jint frame_width_px, jint frame_height_px)
 {
     TRACE_LOGGER();
-    JNIEnv *jnienv2;
-    jnienv2 = jni_getenv();
-    // jclass cls = (*jnienv2)->GetObjectClass(jnienv2, buffer);
-    // jmethodID mid = (*jnienv2)->GetMethodID(jnienv2, cls, "limit", "(I)Ljava/nio/Buffer;");
-    video_buffer_1 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer);
-    jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer);
-    video_buffer_1_size = (long)capacity;
-    video_buffer_1_width = (int)frame_width_px;
-    video_buffer_1_height = (int)frame_height_px;
-    video_buffer_1_y_size = (int)(frame_width_px * frame_height_px);
-    video_buffer_1_u_size = (int)(video_buffer_1_y_size / 4);
-    video_buffer_1_v_size = (int)(video_buffer_1_y_size / 4);
-    video_buffer_1_u = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size);
-    video_buffer_1_v = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size + video_buffer_1_u_size);
-    int written = 0;
-    // (*jnienv2)->CallObjectMethod(jnienv2, buffer, mid, written);
-    return written;
+    return Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot(env, thiz, buffer,
+            frame_width_px, frame_height_px, 0);
 }
-// ----- get video buffer from Java -----
-// ----- get video buffer from Java -----
-// ----- get video buffer from Java -----
-
-
-
-
 
 // ----- get video buffer 2 from Java -----
 // ----- get video buffer 2 from Java -----
@@ -2794,8 +3230,23 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1audio_1buffer2(JNIEnv 
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+    if (audio_buffer2 == NULL)
+    {
+        audio_buffer_pcm_2 = NULL;
+        audio_buffer_pcm_2_size = 0;
+        return;
+    }
+
     audio_buffer_pcm_2 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, audio_buffer2);
     jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, audio_buffer2);
+
+    if ((audio_buffer_pcm_2 == NULL) || (capacity <= 0))
+    {
+        audio_buffer_pcm_2 = NULL;
+        audio_buffer_pcm_2_size = 0;
+        return;
+    }
+
     audio_buffer_pcm_2_size = (long)capacity;
     dbg(9, "audio_buffer_2_=================================");
     dbg(9, "audio_buffer_2_=================================");
@@ -2866,48 +3317,154 @@ Java_com_zoffcc_applications_trifa_MainActivity_crgb2yuv(JNIEnv *env, jobject th
  * @param u U chroma plane. Size = MAX(width/2, abs(ustride)) * (height/2).
  * @param v V chroma plane. Size = MAX(width/2, abs(vstride)) * (height/2).
  */
+/*
+ * Copy one decoded incoming video frame into a buffer that Java handed us.
+ * This used to be duplicated in the two video receive callbacks below.
+ * It is a plain copy helper: it does not know anything about calls or
+ * friends, it only gets a destination buffer and its size.
+ */
+static void copy_incoming_video_frame(uint8_t *dst, long dst_size,
+                                      uint16_t width, uint16_t height,
+                                      const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                                      int32_t ystride, int32_t ustride, int32_t vstride)
+{
+    if (dst == NULL)
+    {
+        return;
+    }
+
+    if ((y == NULL) || (u == NULL) || (v == NULL))
+    {
+        return;
+    }
+
+    if ((width == 0) || (height == 0) || (dst_size <= 0))
+    {
+        return;
+    }
+
+    /* The strides come from the network. Compute in 64 bit and reject
+     * anything implausible BEFORE it is used in a memcpy size, otherwise
+     * a bad frame could make us copy gigabytes and crash the process.
+     * abs(INT32_MIN) is undefined, so widen first and negate by hand. */
+    int64_t ys = (int64_t)ystride;
+    int64_t us = (int64_t)ustride;
+    int64_t vs = (int64_t)vstride;
+
+    if (ys < 0)
+    {
+        ys = -ys;
+    }
+
+    if (us < 0)
+    {
+        us = -us;
+    }
+
+    if (vs < 0)
+    {
+        vs = -vs;
+    }
+
+    if (ys < (int64_t)width)
+    {
+        ys = (int64_t)width;
+    }
+
+    if (us < (int64_t)(width / 2))
+    {
+        us = (int64_t)(width / 2);
+    }
+
+    if (vs < (int64_t)(width / 2))
+    {
+        vs = (int64_t)(width / 2);
+    }
+
+    /* 8192 pixels per line and 8192 lines is far above anything we send */
+    if ((width > 8192) || (height > 8192) || (ys > 65536) || (us > 65536) || (vs > 65536))
+    {
+        dbg(0, "copy_incoming_video_frame:implausible frame w=%d h=%d strides=%d %d %d",
+            (int)width, (int)height, (int)ystride, (int)ustride, (int)vstride);
+        return;
+    }
+
+    const int64_t actual_y_size = ys * (int64_t)height;
+    const int64_t actual_u_size = us * (int64_t)(height / 2);
+    const int64_t actual_v_size = vs * (int64_t)(height / 2);
+    const int64_t total_size = actual_y_size + actual_u_size + actual_v_size;
+
+    if (total_size > (int64_t)dst_size)
+    {
+        dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
+            (int)total_size, (int)dst_size);
+        // clear out any data in the video buffer
+        // TODO: with all "0" the video frame is all green!
+        memset(dst, 0, (size_t)dst_size);
+        return;
+    }
+
+    uint8_t *dst_u = (uint8_t *)(dst + actual_y_size);
+    uint8_t *dst_v = (uint8_t *)(dst + actual_y_size + actual_u_size);
+
+    memcpy(dst, y, (size_t)actual_y_size);
+    memcpy(dst_u, u, (size_t)actual_u_size);
+    memcpy(dst_v, v, (size_t)actual_v_size);
+}
+
+/*
+ * Copy a decoded frame into the buffer of one call slot. The mutex makes
+ * sure the buffer cannot be replaced or freed while we write into it.
+ * Never call Java from inside this function.
+ */
+static void copy_incoming_video_frame_slot(int slot, uint16_t width, uint16_t height,
+                                           const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                                           int32_t ystride, int32_t ustride, int32_t vstride)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&video_slot_mutex);
+    copy_incoming_video_frame(video_in_slot[slot].buf, video_in_slot[slot].size, width, height, y, u, v,
+                              ystride, ustride, vstride);
+    pthread_mutex_unlock(&video_slot_mutex);
+}
+
+/* Same for a H264 frame: copy it into the slot buffer under the mutex. */
+static void copy_incoming_h264_frame_slot(int slot, const uint8_t *buf, uint32_t buf_size)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    if ((buf == NULL) || (buf_size == 0))
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&video_slot_mutex);
+
+    uint8_t *dst = video_in_slot[slot].buf;
+    const long dst_size = video_in_slot[slot].size;
+
+    if ((dst != NULL) && (dst_size > 0) && ((long)buf_size <= dst_size))
+    {
+        memcpy(dst, buf, (size_t)buf_size);
+    }
+
+    pthread_mutex_unlock(&video_slot_mutex);
+}
+
 void toxav_video_receive_frame_cb_(ToxAV *av, uint32_t friend_number, uint16_t width, uint16_t height,
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data)
 {
-    if(video_buffer_1 != NULL)
-    {
-        if((y) && (u) && (v))
-        {
-            // dbg(9, "[V0]ys=%d us=%d vs=%d",
-            //    (int)video_buffer_1_y_size,
-            //    (int)video_buffer_1_u_size,
-            //    (int)video_buffer_1_v_size);
-            int actual_y_size = max(width, abs(ystride)) * height;
-            int actual_u_size = max(width/2, abs(ustride)) * (height/2);
-            int actual_v_size = max(width/2, abs(vstride)) * (height/2);
-            video_buffer_1_u = (uint8_t *)(video_buffer_1 + actual_y_size);
-            video_buffer_1_v = (uint8_t *)(video_buffer_1 + actual_y_size + actual_u_size);
+    const int slot = slot_for_friend(friend_number);
 
-            if((actual_y_size + actual_u_size + actual_v_size) > video_buffer_1_size)
-            {
-                dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
-                    (int)(actual_y_size + actual_u_size + actual_v_size),
-                    (int)video_buffer_1_size);
-                // clear out any data in the video buffer
-                // TODO: with all "0" the video frame is all green!
-                memset(video_buffer_1, 0, video_buffer_1_size);
-            }
-            else
-            {
-                // copy the Y layer into the buffer
-                //dbg(9, "[V1]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1, y, (size_t)(actual_y_size));
-                // copy the U layer into the buffer
-                //dbg(9, "[V2]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_u, u, (size_t)(actual_u_size));
-                // copy the V layer into the buffer
-                //dbg(9, "[V3]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_v, v, (size_t)(actual_v_size));
-                //dbg(9, "[V4]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-            }
-        }
-    }
+    copy_incoming_video_frame_slot(slot, width, height, y, u, v, ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_cb(friend_number, width, height, ystride, ustride, vstride);
 }
@@ -2916,44 +3473,9 @@ void toxav_video_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, uint16
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data, uint64_t pts)
 {
-    if(video_buffer_1 != NULL)
-    {
-        if((y) && (u) && (v))
-        {
-            // dbg(9, "[V0]ys=%d us=%d vs=%d",
-            //    (int)video_buffer_1_y_size,
-            //    (int)video_buffer_1_u_size,
-            //    (int)video_buffer_1_v_size);
-            int actual_y_size = max(width, abs(ystride)) * height;
-            int actual_u_size = max(width/2, abs(ustride)) * (height/2);
-            int actual_v_size = max(width/2, abs(vstride)) * (height/2);
-            video_buffer_1_u = (uint8_t *)(video_buffer_1 + actual_y_size);
-            video_buffer_1_v = (uint8_t *)(video_buffer_1 + actual_y_size + actual_u_size);
+    const int slot = slot_for_friend(friend_number);
 
-            if((actual_y_size + actual_u_size + actual_v_size) > video_buffer_1_size)
-            {
-                dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
-                    (int)(actual_y_size + actual_u_size + actual_v_size),
-                    (int)video_buffer_1_size);
-                // clear out any data in the video buffer
-                // TODO: with all "0" the video frame is all green!
-                memset(video_buffer_1, 0, video_buffer_1_size);
-            }
-            else
-            {
-                // copy the Y layer into the buffer
-                //dbg(9, "[V1]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1, y, (size_t)(actual_y_size));
-                // copy the U layer into the buffer
-                //dbg(9, "[V2]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_u, u, (size_t)(actual_u_size));
-                // copy the V layer into the buffer
-                //dbg(9, "[V3]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_v, v, (size_t)(actual_v_size));
-                //dbg(9, "[V4]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-            }
-        }
-    }
+    copy_incoming_video_frame_slot(slot, width, height, y, u, v, ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_pts_cb(friend_number, width, height, ystride, ustride, vstride, pts);
 }
@@ -2961,30 +3483,9 @@ void toxav_video_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, uint16
 void toxav_video_receive_frame_h264_cb_(ToxAV *av, uint32_t friend_number, const uint8_t *buf,
                                         const uint32_t buf_size, void *user_data)
 {
-    if(video_buffer_1 != NULL)
-    {
-        if((buf) && (buf_size > 0))
-        {
-            // memset(video_buffer_1, 0, video_buffer_1_size);
-            memcpy(video_buffer_1, buf, (size_t)(buf_size));
+    const int slot = slot_for_friend(friend_number);
 
-            if(buf_size > 8)
-            {
-#if 0
-                dbg(9, "v_receive_frame_h264_cb:size=%d", buf_size);
-                dbg(9, "v_receive_frame_h264_cb:%d %d %d %d %d %d h %d %d",
-                    video_buffer_1[0],
-                    video_buffer_1[1],
-                    video_buffer_1[2],
-                    video_buffer_1[3],
-                    video_buffer_1[4],
-                    video_buffer_1[5],
-                    video_buffer_1[buf_size-2],
-                    video_buffer_1[buf_size-1]);
-#endif
-            }
-        }
-    }
+    copy_incoming_h264_frame_slot(slot, buf, buf_size);
 
     android_toxav_callback_video_receive_frame_h264_cb(friend_number, buf_size);
 }
@@ -2994,20 +3495,48 @@ void android_toxav_callback_call_cb(uint32_t friend_number, bool audio_enabled, 
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_cb_method, (jlong)(unsigned long long)friend_number, (jint)audio_enabled,
                                      (jint)video_enabled);
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void toxav_call_cb_(ToxAV *av, uint32_t friend_number, bool audio_enabled, bool video_enabled, void *user_data)
 {
-    // clear jni incoming audio buffer
-    if (audio_buffer_pcm_2 != NULL)
+    /* A new incoming call must not wipe the audio of a call that is already
+     * running. Only clear the shared playback buffer when no other call is
+     * active, and only clear the pipe of the slot this friend belongs to. */
+    int slot = slot_for_friend(friend_number);
+    int other_call_active = 0;
+    int i;
+
+    for (i = 0; i < JNI_MAX_CALLS; i++)
     {
-        memset((void *)audio_buffer_pcm_2, 0,(size_t)audio_buffer_pcm_2_size);
+        if ((call_slot_friend[i] >= 0) && (call_slot_friend[i] != (int32_t)friend_number))
+        {
+            other_call_active = 1;
+        }
     }
+
+    if (other_call_active == 0)
+    {
+        // clear jni incoming audio buffer
+        if (audio_buffer_pcm_2 != NULL)
+        {
+            memset((void *)audio_buffer_pcm_2, 0,(size_t)audio_buffer_pcm_2_size);
+        }
+    }
+
     pthread_mutex_lock(&group_audio___mutex);
-    videocall_audio_clear_peer_buffer();
+    videocall_audio_clear_peer_buffer_slot(slot);
     pthread_mutex_unlock(&group_audio___mutex);
 
     android_toxav_callback_call_cb(friend_number, audio_enabled, video_enabled);
@@ -6075,29 +6604,146 @@ static void group_audio_callback_func(void *tox, uint32_t groupnumber, uint32_t 
     pthread_mutex_unlock(&group_audio___mutex);
 }
 
+/*
+ * Per call playback volume, applied BEFORE the two calls are mixed.
+ * 100 means "unchanged", 0 means "silent". Java sets this per call slot.
+ */
+static void videocall_pcm_gain_percent(int16_t *pcm, size_t samples, int percent)
+{
+    if (pcm == NULL)
+    {
+        return;
+    }
+
+    if (percent >= 100)
+    {
+        return;
+    }
+
+    if (percent <= 0)
+    {
+        memset(pcm, 0, samples * 2);
+        return;
+    }
+
+    size_t i;
+
+    for (i = 0; i < samples; i++)
+    {
+        int32_t v = ((int32_t)pcm[i] * percent) / 100;
+        pcm[i] = (int16_t)v;
+    }
+}
+
+/* Add src into dst with 16 bit saturation, so mixing two calls can never
+ * wrap around and produce loud crackling. */
+static void videocall_pcm_mix_add(int16_t *dst, const int16_t *src, size_t samples)
+{
+    if ((dst == NULL) || (src == NULL))
+    {
+        return;
+    }
+
+    size_t i;
+
+    for (i = 0; i < samples; i++)
+    {
+        int32_t v = (int32_t)dst[i] + (int32_t)src[i];
+
+        if (v > 32767)
+        {
+            v = 32767;
+        }
+        else if (v < -32768)
+        {
+            v = -32768;
+        }
+
+        dst[i] = (int16_t)v;
+    }
+}
+
 int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_output, int channles, int sample_rate,
                                                 int send_empty_buffer)
 {
     pthread_mutex_lock(&group_audio___mutex);
 
+    /* The first slot that has a friend assigned is the one we report to
+     * Java. With a single call that is slot 0, exactly as before. */
+    int primary_slot = 0;
+    int i;
+
+    for (i = 0; i < JNI_MAX_CALLS; i++)
+    {
+        if (call_slot_friend[i] >= 0)
+        {
+            primary_slot = i;
+            break;
+        }
+    }
+
+    long report_friend = global_videocall_audio_acitve_num;
+
+    if (audio_in_slot[primary_slot].friend_number >= 0)
+    {
+        report_friend = (long)audio_in_slot[primary_slot].friend_number;
+    }
+
+    /* These two values are used as divisors below. A zero here would be
+     * a division by zero, which kills the process, so clamp them. */
+    if (global_videocall_audio_channels <= 0)
+    {
+        global_videocall_audio_channels = 1;
+    }
+
+    if (global_videocall_audio_sample_rate <= 0)
+    {
+        global_videocall_audio_sample_rate = 48000;
+    }
+
+    if ((channles <= 0) || (sample_rate <= 0) || (want_ms_output <= 0))
+    {
+        pthread_mutex_unlock(&group_audio___mutex);
+        return -1;
+    }
+
     if (audio_buffer_pcm_2 == NULL)
     {
         // callback with sample_count == 0
         android_toxav_callback_audio_receive_frame_pts_cb(
-            global_videocall_audio_acitve_num,
+            report_friend,
             0,
             global_videocall_audio_channels,
             global_videocall_audio_sample_rate,
-            global_call_audio_last_pts);
+            audio_in_slot[primary_slot].last_pts);
     }
 
     if (audio_buffer_pcm_2 != NULL)
     {
         if (global_group_audio_peerbuffers_buffer)
         {
-            const int want_sample_count = (int)(sample_rate * want_ms_output / 1000) * channles;
+            const long want_long = ((long)sample_rate * want_ms_output / 1000) * channles;
 
-            uint32_t num_bufs_ready = videocall_audio_any_have_sample_count_in_buffer_count(want_sample_count);
+            if ((want_long <= 0) || (want_long > GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES))
+            {
+                pthread_mutex_unlock(&group_audio___mutex);
+                return -1;
+            }
+
+            const int want_sample_count = (int)want_long;
+
+            /* The playback buffer belongs to Java. Never write more into
+             * it than it can hold, that would corrupt the Java heap. */
+            if (((long)want_sample_count * 2) > audio_buffer_pcm_2_size)
+            {
+                dbg(0, "process_incoming_videocall_audio:playback buffer too small need=%d have=%d",
+                    (int)(want_sample_count * 2), (int)audio_buffer_pcm_2_size);
+                pthread_mutex_unlock(&group_audio___mutex);
+                return -1;
+            }
+
+            uint32_t num_bufs_ready = videocall_audio_any_have_sample_count_in_buffer_count_slot(
+                                          (uint32_t)want_sample_count, primary_slot);
 
             if (num_bufs_ready < 1)
             {
@@ -6106,36 +6752,56 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
                     // send empty buffer
                     memset((void *)audio_buffer_pcm_2, 0, (size_t)(want_sample_count * 2));
 
-                    // dbg(9, "process_incoming_videocall_audio_on_iterate:send:empty:want_sample_count=%d sample_rate=%d want_ms_output=%d channles=%d",
-                    //        want_sample_count,
-                    //        sample_rate,
-                    //        want_ms_output,
-                    //        channles);
-
                     android_toxav_callback_audio_receive_frame_pts_cb(
-                        global_videocall_audio_acitve_num,
+                        report_friend,
                         (size_t)(want_sample_count / global_videocall_audio_channels),
                         global_videocall_audio_channels,
                         global_videocall_audio_sample_rate,
-                        global_call_audio_last_pts);
+                        audio_in_slot[primary_slot].last_pts);
                 }
                 pthread_mutex_unlock(&group_audio___mutex);
                 return -1;
             }
 
-
-            int16_t *temp_buf = global___audio_group_temp_buf; // (int16_t *)calloc(1, buf_size * 2);
-            // int16_t *temp_buf = (int16_t *)calloc(1, want_sample_count * 2);
-
-            //dbg(9, "process_incoming_videocall_audio_on_iterate:want_sample_count=%d sample_rate=%d want_ms_output=%d channles=%d",
-            //        want_sample_count,
-            //        sample_rate,
-            //        want_ms_output,
-            //        channles);
+            int16_t *temp_buf = global___audio_group_temp_buf;
 
             if (temp_buf)
             {
-                videocall_audio_read_buffer(want_sample_count, temp_buf);
+                videocall_audio_read_buffer_slot((uint32_t)want_sample_count, temp_buf, primary_slot);
+                videocall_pcm_gain_percent(temp_buf, (size_t)want_sample_count,
+                                           audio_in_slot[primary_slot].play_gain_percent);
+
+                /* Mix the other call in, but only if it has a full block
+                 * ready. A silent or not yet started call adds nothing, so
+                 * a single call produces exactly the old output. */
+                for (i = 0; i < JNI_MAX_CALLS; i++)
+                {
+                    if (i == primary_slot)
+                    {
+                        continue;
+                    }
+
+                    if (call_slot_friend[i] < 0)
+                    {
+                        continue;
+                    }
+
+                    if (videocall_mix_buf == NULL)
+                    {
+                        continue;
+                    }
+
+                    if (videocall_audio_any_have_sample_count_in_buffer_count_slot((uint32_t)want_sample_count, i) < 1)
+                    {
+                        continue;
+                    }
+
+                    videocall_audio_read_buffer_slot((uint32_t)want_sample_count, videocall_mix_buf, i);
+                    videocall_pcm_gain_percent(videocall_mix_buf, (size_t)want_sample_count,
+                                               audio_in_slot[i].play_gain_percent);
+                    videocall_pcm_mix_add(temp_buf, videocall_mix_buf, (size_t)want_sample_count);
+                }
+
                 memcpy((void *)audio_buffer_pcm_2, (void *)temp_buf, (size_t)(want_sample_count * 2));
 
                 // ------------ change PCM volume here ------------
@@ -6157,13 +6823,11 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
                 // ------------ change PCM volume here ------------
 
                 android_toxav_callback_audio_receive_frame_pts_cb(
-                    global_videocall_audio_acitve_num,
+                    report_friend,
                     (size_t)(want_sample_count / global_videocall_audio_channels),
                     global_videocall_audio_channels,
                     global_videocall_audio_sample_rate,
-                    global_call_audio_last_pts);
-
-                // free(temp_buf);
+                    audio_in_slot[primary_slot].last_pts);
             }
         }
     }
@@ -10966,9 +11630,35 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1audio_1send_1frame(JNIEnv
 // ------------------- audio util function -------------------
 
 
+/* Do we have a complete, usable set of call audio pipes for this slot?
+ * The group audio code shares these pointers and can free them or
+ * allocate them for a smaller peer count, so every caller must ask. */
+static int videocall_audio_pipe_ready(int slot)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return 0;
+    }
+
+    if ((global_group_audio_peerbuffers_buffer == NULL) ||
+        (global_group_audio_peerbuffers_buffer_start_pos == NULL) ||
+        (global_group_audio_peerbuffers_buffer_end_pos == NULL))
+    {
+        return 0;
+    }
+
+    if ((long)global_group_audio_peerbuffers <= (long)slot)
+    {
+        return 0;
+    }
+
+    return 1;
+}
+
 void videocall_audio_alloc_peer_buffer()
 {
-    uint32_t num_peers = 1;
+    /* one pipe per call slot, so two calls can no longer mix their raw PCM */
+    uint32_t num_peers = JNI_MAX_CALLS;
     global___audio_group_ret_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
     global___audio_group_temp_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
 
@@ -10978,6 +11668,38 @@ void videocall_audio_alloc_peer_buffer()
     global_group_audio_peerbuffers_buffer_start_pos = (size_t *)calloc(1, (size_t)(num_peers * sizeof(size_t)));
     global_group_audio_peerbuffers_buffer_end_pos = (size_t *)calloc(1, (size_t)(num_peers * sizeof(size_t)));
     global_group_audio_peerbuffers = num_peers;
+
+    if (videocall_mix_buf == NULL)
+    {
+        videocall_mix_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
+    }
+
+    if ((global___audio_group_ret_buf == NULL) || (global___audio_group_temp_buf == NULL) ||
+        (global_group_audio_peerbuffers_buffer == NULL) ||
+        (global_group_audio_peerbuffers_buffer_start_pos == NULL) ||
+        (global_group_audio_peerbuffers_buffer_end_pos == NULL))
+    {
+        /* out of memory: leave NO half allocated pipes behind, every
+         * reader checks the pointers before it uses them */
+        dbg(0, "videocall_audio_alloc_peer_buffer:out of memory");
+        videocall_audio_free_peer_buffer();
+        global_group_audio_peerbuffers = 0;
+    }
+}
+
+/* Clear only the pipe of one call slot. */
+void videocall_audio_clear_peer_buffer_slot(int slot)
+{
+    if (!videocall_audio_pipe_ready(slot))
+    {
+        return;
+    }
+
+    memset(global_group_audio_peerbuffers_buffer + (GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * slot), 0,
+           GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
+
+    global_group_audio_peerbuffers_buffer_start_pos[slot] = 0;
+    global_group_audio_peerbuffers_buffer_end_pos[slot] = 0;
 }
 
 void videocall_audio_clear_peer_buffer()
@@ -11013,28 +11735,48 @@ void videocall_audio_free_peer_buffer()
 
     free(global_group_audio_peerbuffers_buffer_end_pos);
     global_group_audio_peerbuffers_buffer_end_pos = NULL;
+
+    free(videocall_mix_buf);
+    videocall_mix_buf = NULL;
+
+    global_group_audio_peerbuffers = 0;
 }
 
-uint32_t videocall_audio_get_samples_in_buffer()
+uint32_t videocall_audio_get_samples_in_buffer_slot(int slot)
 {
-    uint32_t peernumber = 0;
+    if (!videocall_audio_pipe_ready(slot))
+    {
+        return 0;
+    }
+
+    uint32_t peernumber = (uint32_t)slot;
     return (uint32_t)(Pipe_getUsed(
                 &global_group_audio_peerbuffers_buffer_start_pos[peernumber],
                 &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) * 2);
 }
 
-uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count)
+uint32_t videocall_audio_get_samples_in_buffer()
+{
+    return videocall_audio_get_samples_in_buffer_slot(0);
+}
+
+uint32_t videocall_audio_any_have_sample_count_in_buffer_count_slot(uint32_t sample_count, int slot)
 {
     uint32_t ret = 0;
 
     uint32_t has_samples;
-    has_samples = videocall_audio_get_samples_in_buffer();
+    has_samples = videocall_audio_get_samples_in_buffer_slot(slot);
     if (has_samples >= sample_count)
     {
         ret++;
     }
 
     return ret;
+}
+
+uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count)
+{
+    return videocall_audio_any_have_sample_count_in_buffer_count_slot(sample_count, 0);
 }
 
 void videocall_audio_add_buffer__OLD_UNUSED(const int16_t *pcm, uint32_t num_samples)
@@ -11059,8 +11801,30 @@ void videocall_audio_add_buffer__OLD_UNUSED(const int16_t *pcm, uint32_t num_sam
 
 void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples)
 {
-    uint32_t peernumber = 0;
-    size_t write_bytes = (size_t)(num_samples * 2);
+    videocall_audio_add_buffer_slot(pcm, num_samples, 0);
+}
+
+void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, int slot)
+{
+    if (!videocall_audio_pipe_ready(slot))
+    {
+        return;
+    }
+
+    if ((pcm == NULL) || (num_samples == 0))
+    {
+        return;
+    }
+
+    /* one pipe holds GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES samples, a frame
+     * that does not fit at all is dropped instead of overflowing */
+    if (num_samples > (uint32_t)GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES)
+    {
+        return;
+    }
+
+    uint32_t peernumber = (uint32_t)slot;
+    size_t write_bytes = (size_t)num_samples * 2;
     size_t *rptr = global_group_audio_peerbuffers_buffer_start_pos + peernumber;
     size_t *wptr = global_group_audio_peerbuffers_buffer_end_pos + peernumber;
     void *buf = global_group_audio_peerbuffers_buffer + (GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * peernumber);
@@ -11093,12 +11857,27 @@ void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples)
 
 void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer)
 {
-    uint32_t peernumber = 0;
+    videocall_audio_read_buffer_slot(num_samples, ret_buffer, 0);
+}
 
-    if (!ret_buffer)
+void videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot)
+{
+    if (!videocall_audio_pipe_ready(slot))
     {
         return;
     }
+
+    if ((!ret_buffer) || (num_samples == 0))
+    {
+        return;
+    }
+
+    if (num_samples > (uint32_t)GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES)
+    {
+        return;
+    }
+
+    uint32_t peernumber = (uint32_t)slot;
 
     Pipe_read((char *)ret_buffer, (size_t)(num_samples * 2),
             global_group_audio_peerbuffers_buffer,
