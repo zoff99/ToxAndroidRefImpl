@@ -1586,11 +1586,35 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *reserved)
     return JNI_VERSION_1_6;
 }
 
+JNIEnv *AttachJava();
+
 JNIEnv *jni_getenv()
 {
-    JNIEnv *env_this;
-    (*cachedJVM)->GetEnv(cachedJVM, (void **) &env_this, JNI_VERSION_1_6);
-    return env_this;
+    JNIEnv *env_this = NULL;
+
+    if (cachedJVM == NULL)
+    {
+        return NULL;
+    }
+
+    /* env_this used to be uninitialized: if GetEnv failed (thread not
+     * attached, wrong JNI version) we returned a random stack value and
+     * the caller dereferenced it. That is a native crash. */
+    const jint res = (*cachedJVM)->GetEnv(cachedJVM, (void **) &env_this, JNI_VERSION_1_6);
+
+    if (res == JNI_OK)
+    {
+        return env_this;
+    }
+
+    if (res == JNI_EDETACHED)
+    {
+        /* a toxcore thread that was never attached: attach it now, it
+         * stays attached for the lifetime of the thread */
+        return AttachJava();
+    }
+
+    return NULL;
 }
 
 /*
@@ -1621,7 +1645,12 @@ static void jni_clear_pending_exception(JNIEnv *env)
 JNIEnv *AttachJava()
 {
     JavaVMAttachArgs args = {JNI_VERSION_1_6, 0, 0};
-    JNIEnv *java;
+    JNIEnv *java = NULL;
+
+    if (cachedJVM == NULL)
+    {
+        return NULL;
+    }
 #ifdef JAVA_LINUX
     (*cachedJVM)->AttachCurrentThread(cachedJVM, (void **)&java, &args);
 #else
@@ -2576,6 +2605,13 @@ void android_toxav_callback_call_state_cb(uint32_t friend_number, uint32_t state
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_state_cb_method, (jlong)(unsigned long long)friend_number, (jint)state);
     jni_clear_pending_exception(jnienv2);
@@ -2590,6 +2626,13 @@ void android_toxav_callback_bit_rate_status_cb(uint32_t friend_number, uint32_t 
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_bit_rate_status_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)audio_bit_rate, (jlong)(unsigned long long)video_bit_rate);
@@ -2609,6 +2652,13 @@ void android_toxav_callback_call_comm_cb(uint32_t friend_number, TOXAV_CALL_COMM
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_comm_cb_method, (jlong)friend_number,
                                      (jlong)comm_value, (jlong)comm_number);
@@ -2628,6 +2678,13 @@ void android_toxav_callback_audio_receive_frame_cb(uint32_t friend_number, size_
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_audio_receive_frame_cb_method,
                                      (jlong)(unsigned long long)friend_number,
@@ -2643,6 +2700,13 @@ void android_toxav_callback_audio_receive_frame_pts_cb(uint32_t friend_number, s
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_audio_receive_frame_pts_cb_method,
                                      (jlong)(unsigned long long)friend_number,
@@ -2781,6 +2845,13 @@ void android_toxav_callback_video_receive_frame_cb(uint32_t friend_number, uint1
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_video_receive_frame_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)width, (jlong)(unsigned long long)height,
@@ -2796,6 +2867,13 @@ void android_toxav_callback_video_receive_frame_pts_cb(uint32_t friend_number, u
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_video_receive_frame_pts_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)width, (jlong)(unsigned long long)height,
@@ -2811,6 +2889,13 @@ void android_toxav_callback_video_receive_frame_h264_cb(uint32_t friend_number, 
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_video_receive_frame_h264_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)buf_size
@@ -3390,6 +3475,13 @@ void android_toxav_callback_call_cb(uint32_t friend_number, bool audio_enabled, 
 {
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if ((jnienv2 == NULL) || (MainActivity == NULL))
+    {
+        /* no Java environment on this thread, drop the callback instead
+         * of calling through a NULL pointer */
+        return;
+    }
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_cb_method, (jlong)(unsigned long long)friend_number, (jint)audio_enabled,
                                      (jint)video_enabled);
