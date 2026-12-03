@@ -271,6 +271,9 @@ typedef struct audio_in_slot_s
     int play_gain_percent;
 } audio_in_slot_t;
 
+/* scratch buffer used to mix the second call into the first one */
+static int16_t *videocall_mix_buf = NULL;
+
 static audio_in_slot_t audio_in_slot[JNI_MAX_CALLS] =
 {
     { 0, 48000, 1, -1, 100 },
@@ -2766,6 +2769,29 @@ void android_toxav_callback_video_receive_frame_h264_cb(uint32_t friend_number, 
  * Java: "friend_number now uses call slot 'slot'".
  * slot == -1 removes the friend from the table (call ended).
  */
+/*
+ * Java: playback volume of one call, 0..100 percent. Applied before the
+ * two calls are mixed, so muting one call does not touch the other one.
+ */
+JNIEXPORT void JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1audio_1play_1gain(JNIEnv *env, jobject thiz,
+        jint slot, jint percent)
+{
+    TRACE_LOGGER();
+
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    if ((percent < 0) || (percent > 100))
+    {
+        return;
+    }
+
+    audio_in_slot[slot].play_gain_percent = (int)percent;
+}
+
 JNIEXPORT void JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1slot(JNIEnv *env, jobject thiz, jlong friend_number,
         jint slot)
@@ -6216,20 +6242,100 @@ static void group_audio_callback_func(void *tox, uint32_t groupnumber, uint32_t 
     pthread_mutex_unlock(&group_audio___mutex);
 }
 
+/*
+ * Per call playback volume, applied BEFORE the two calls are mixed.
+ * 100 means "unchanged", 0 means "silent". Java sets this per call slot.
+ */
+static void videocall_pcm_gain_percent(int16_t *pcm, size_t samples, int percent)
+{
+    if (pcm == NULL)
+    {
+        return;
+    }
+
+    if (percent >= 100)
+    {
+        return;
+    }
+
+    if (percent <= 0)
+    {
+        memset(pcm, 0, samples * 2);
+        return;
+    }
+
+    size_t i;
+
+    for (i = 0; i < samples; i++)
+    {
+        int32_t v = ((int32_t)pcm[i] * percent) / 100;
+        pcm[i] = (int16_t)v;
+    }
+}
+
+/* Add src into dst with 16 bit saturation, so mixing two calls can never
+ * wrap around and produce loud crackling. */
+static void videocall_pcm_mix_add(int16_t *dst, const int16_t *src, size_t samples)
+{
+    if ((dst == NULL) || (src == NULL))
+    {
+        return;
+    }
+
+    size_t i;
+
+    for (i = 0; i < samples; i++)
+    {
+        int32_t v = (int32_t)dst[i] + (int32_t)src[i];
+
+        if (v > 32767)
+        {
+            v = 32767;
+        }
+        else if (v < -32768)
+        {
+            v = -32768;
+        }
+
+        dst[i] = (int16_t)v;
+    }
+}
+
 int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_output, int channles, int sample_rate,
                                                 int send_empty_buffer)
 {
     pthread_mutex_lock(&group_audio___mutex);
 
+    /* The first slot that has a friend assigned is the one we report to
+     * Java. With a single call that is slot 0, exactly as before. */
+    int primary_slot = 0;
+    int i;
+
+    for (i = 0; i < JNI_MAX_CALLS; i++)
+    {
+        if (call_slot_friend[i] >= 0)
+        {
+            primary_slot = i;
+            break;
+        }
+    }
+
+    long report_friend = global_videocall_audio_acitve_num;
+
+    if (audio_in_slot[primary_slot].friend_number >= 0)
+    {
+        report_friend = (long)audio_in_slot[primary_slot].friend_number;
+    }
+
     if (audio_buffer_pcm_2 == NULL)
     {
         // callback with sample_count == 0
         android_toxav_callback_audio_receive_frame_pts_cb(
-            global_videocall_audio_acitve_num,
+            report_friend,
             0,
             global_videocall_audio_channels,
             global_videocall_audio_sample_rate,
-            global_call_audio_last_pts);
+            audio_in_slot[primary_slot].last_pts);
     }
 
     if (audio_buffer_pcm_2 != NULL)
@@ -6238,7 +6344,14 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
         {
             const int want_sample_count = (int)(sample_rate * want_ms_output / 1000) * channles;
 
-            uint32_t num_bufs_ready = videocall_audio_any_have_sample_count_in_buffer_count(want_sample_count);
+            if ((want_sample_count <= 0) || (want_sample_count > GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES))
+            {
+                pthread_mutex_unlock(&group_audio___mutex);
+                return -1;
+            }
+
+            uint32_t num_bufs_ready = videocall_audio_any_have_sample_count_in_buffer_count_slot(
+                                          (uint32_t)want_sample_count, primary_slot);
 
             if (num_bufs_ready < 1)
             {
@@ -6247,36 +6360,56 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
                     // send empty buffer
                     memset((void *)audio_buffer_pcm_2, 0, (size_t)(want_sample_count * 2));
 
-                    // dbg(9, "process_incoming_videocall_audio_on_iterate:send:empty:want_sample_count=%d sample_rate=%d want_ms_output=%d channles=%d",
-                    //        want_sample_count,
-                    //        sample_rate,
-                    //        want_ms_output,
-                    //        channles);
-
                     android_toxav_callback_audio_receive_frame_pts_cb(
-                        global_videocall_audio_acitve_num,
+                        report_friend,
                         (size_t)(want_sample_count / global_videocall_audio_channels),
                         global_videocall_audio_channels,
                         global_videocall_audio_sample_rate,
-                        global_call_audio_last_pts);
+                        audio_in_slot[primary_slot].last_pts);
                 }
                 pthread_mutex_unlock(&group_audio___mutex);
                 return -1;
             }
 
-
-            int16_t *temp_buf = global___audio_group_temp_buf; // (int16_t *)calloc(1, buf_size * 2);
-            // int16_t *temp_buf = (int16_t *)calloc(1, want_sample_count * 2);
-
-            //dbg(9, "process_incoming_videocall_audio_on_iterate:want_sample_count=%d sample_rate=%d want_ms_output=%d channles=%d",
-            //        want_sample_count,
-            //        sample_rate,
-            //        want_ms_output,
-            //        channles);
+            int16_t *temp_buf = global___audio_group_temp_buf;
 
             if (temp_buf)
             {
-                videocall_audio_read_buffer(want_sample_count, temp_buf);
+                videocall_audio_read_buffer_slot((uint32_t)want_sample_count, temp_buf, primary_slot);
+                videocall_pcm_gain_percent(temp_buf, (size_t)want_sample_count,
+                                           audio_in_slot[primary_slot].play_gain_percent);
+
+                /* Mix the other call in, but only if it has a full block
+                 * ready. A silent or not yet started call adds nothing, so
+                 * a single call produces exactly the old output. */
+                for (i = 0; i < JNI_MAX_CALLS; i++)
+                {
+                    if (i == primary_slot)
+                    {
+                        continue;
+                    }
+
+                    if (call_slot_friend[i] < 0)
+                    {
+                        continue;
+                    }
+
+                    if (videocall_mix_buf == NULL)
+                    {
+                        continue;
+                    }
+
+                    if (videocall_audio_any_have_sample_count_in_buffer_count_slot((uint32_t)want_sample_count, i) < 1)
+                    {
+                        continue;
+                    }
+
+                    videocall_audio_read_buffer_slot((uint32_t)want_sample_count, videocall_mix_buf, i);
+                    videocall_pcm_gain_percent(videocall_mix_buf, (size_t)want_sample_count,
+                                               audio_in_slot[i].play_gain_percent);
+                    videocall_pcm_mix_add(temp_buf, videocall_mix_buf, (size_t)want_sample_count);
+                }
+
                 memcpy((void *)audio_buffer_pcm_2, (void *)temp_buf, (size_t)(want_sample_count * 2));
 
                 // ------------ change PCM volume here ------------
@@ -6298,13 +6431,11 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
                 // ------------ change PCM volume here ------------
 
                 android_toxav_callback_audio_receive_frame_pts_cb(
-                    global_videocall_audio_acitve_num,
+                    report_friend,
                     (size_t)(want_sample_count / global_videocall_audio_channels),
                     global_videocall_audio_channels,
                     global_videocall_audio_sample_rate,
-                    global_call_audio_last_pts);
-
-                // free(temp_buf);
+                    audio_in_slot[primary_slot].last_pts);
             }
         }
     }
@@ -11120,6 +11251,11 @@ void videocall_audio_alloc_peer_buffer()
     global_group_audio_peerbuffers_buffer_start_pos = (size_t *)calloc(1, (size_t)(num_peers * sizeof(size_t)));
     global_group_audio_peerbuffers_buffer_end_pos = (size_t *)calloc(1, (size_t)(num_peers * sizeof(size_t)));
     global_group_audio_peerbuffers = num_peers;
+
+    if (videocall_mix_buf == NULL)
+    {
+        videocall_mix_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
+    }
 }
 
 /* Clear only the pipe of one call slot. */
@@ -11180,6 +11316,9 @@ void videocall_audio_free_peer_buffer()
 
     free(global_group_audio_peerbuffers_buffer_end_pos);
     global_group_audio_peerbuffers_buffer_end_pos = NULL;
+
+    free(videocall_mix_buf);
+    videocall_mix_buf = NULL;
 }
 
 uint32_t videocall_audio_get_samples_in_buffer_slot(int slot)
