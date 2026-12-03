@@ -2813,9 +2813,41 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1slot(JNIEnv *env, job
 {
     TRACE_LOGGER();
 
+    /* Tox friend numbers are uint32, -1 is our "no call" marker. */
+    if ((friend_number < 0) || (friend_number > 0xffffffffLL))
+    {
+        return;
+    }
+
     if ((slot >= 0) && (slot < JNI_MAX_CALLS))
     {
+        int i;
+
+        pthread_mutex_lock(&group_audio___mutex);
+
+        /* One friend must never own two slots, that would mix his audio
+         * with itself and route his video to the wrong tile. */
+        for (i = 0; i < JNI_MAX_CALLS; i++)
+        {
+            if ((i != slot) && (call_slot_friend[i] == (int32_t)friend_number))
+            {
+                call_slot_friend[i] = -1;
+                videocall_audio_clear_peer_buffer_slot(i);
+            }
+        }
+
+        if (call_slot_friend[slot] != (int32_t)friend_number)
+        {
+            /* a new call in this slot starts with an empty pipe */
+            videocall_audio_clear_peer_buffer_slot(slot);
+            audio_in_slot[slot].last_pts = 0;
+        }
+
         call_slot_friend[slot] = (int32_t)friend_number;
+        audio_in_slot[slot].friend_number = (int32_t)friend_number;
+
+        pthread_mutex_unlock(&group_audio___mutex);
+
         dbg(9, "set_call_slot:slot=%d friend=%d", (int)slot, (int)friend_number);
         return;
     }
@@ -2824,14 +2856,31 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1slot(JNIEnv *env, job
     {
         int i;
 
+        pthread_mutex_lock(&group_audio___mutex);
+
         for (i = 0; i < JNI_MAX_CALLS; i++)
         {
             if (call_slot_friend[i] == (int32_t)friend_number)
             {
                 call_slot_friend[i] = -1;
+
+                /* forget the audio of the call that just ended, so it
+                 * cannot be mixed into the call that is still running */
+                audio_in_slot[i].friend_number = -1;
+                audio_in_slot[i].last_pts = 0;
+                audio_in_slot[i].play_gain_percent = 100;
+                videocall_audio_clear_peer_buffer_slot(i);
+
+                if (i == 0)
+                {
+                    global_videocall_audio_acitve_num = -1;
+                }
+
                 dbg(9, "set_call_slot:cleared slot=%d friend=%d", i, (int)friend_number);
             }
         }
+
+        pthread_mutex_unlock(&group_audio___mutex);
     }
 }
 
