@@ -2866,48 +2866,56 @@ Java_com_zoffcc_applications_trifa_MainActivity_crgb2yuv(JNIEnv *env, jobject th
  * @param u U chroma plane. Size = MAX(width/2, abs(ustride)) * (height/2).
  * @param v V chroma plane. Size = MAX(width/2, abs(vstride)) * (height/2).
  */
+/*
+ * Copy one decoded incoming video frame into a buffer that Java handed us.
+ * This used to be duplicated in the two video receive callbacks below.
+ * It is a plain copy helper: it does not know anything about calls or
+ * friends, it only gets a destination buffer and its size.
+ */
+static void copy_incoming_video_frame(uint8_t *dst, long dst_size,
+                                      uint16_t width, uint16_t height,
+                                      const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                                      int32_t ystride, int32_t ustride, int32_t vstride)
+{
+    if (dst == NULL)
+    {
+        return;
+    }
+
+    if ((y == NULL) || (u == NULL) || (v == NULL))
+    {
+        return;
+    }
+
+    int actual_y_size = max(width, abs(ystride)) * height;
+    int actual_u_size = max(width / 2, abs(ustride)) * (height / 2);
+    int actual_v_size = max(width / 2, abs(vstride)) * (height / 2);
+
+    uint8_t *dst_u = (uint8_t *)(dst + actual_y_size);
+    uint8_t *dst_v = (uint8_t *)(dst + actual_y_size + actual_u_size);
+
+    if ((actual_y_size + actual_u_size + actual_v_size) > dst_size)
+    {
+        dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
+            (int)(actual_y_size + actual_u_size + actual_v_size),
+            (int)dst_size);
+        // clear out any data in the video buffer
+        // TODO: with all "0" the video frame is all green!
+        memset(dst, 0, (size_t)dst_size);
+        return;
+    }
+
+    memcpy(dst, y, (size_t)(actual_y_size));
+    memcpy(dst_u, u, (size_t)(actual_u_size));
+    memcpy(dst_v, v, (size_t)(actual_v_size));
+}
+
 void toxav_video_receive_frame_cb_(ToxAV *av, uint32_t friend_number, uint16_t width, uint16_t height,
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data)
 {
-    if(video_buffer_1 != NULL)
-    {
-        if((y) && (u) && (v))
-        {
-            // dbg(9, "[V0]ys=%d us=%d vs=%d",
-            //    (int)video_buffer_1_y_size,
-            //    (int)video_buffer_1_u_size,
-            //    (int)video_buffer_1_v_size);
-            int actual_y_size = max(width, abs(ystride)) * height;
-            int actual_u_size = max(width/2, abs(ustride)) * (height/2);
-            int actual_v_size = max(width/2, abs(vstride)) * (height/2);
-            video_buffer_1_u = (uint8_t *)(video_buffer_1 + actual_y_size);
-            video_buffer_1_v = (uint8_t *)(video_buffer_1 + actual_y_size + actual_u_size);
-
-            if((actual_y_size + actual_u_size + actual_v_size) > video_buffer_1_size)
-            {
-                dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
-                    (int)(actual_y_size + actual_u_size + actual_v_size),
-                    (int)video_buffer_1_size);
-                // clear out any data in the video buffer
-                // TODO: with all "0" the video frame is all green!
-                memset(video_buffer_1, 0, video_buffer_1_size);
-            }
-            else
-            {
-                // copy the Y layer into the buffer
-                //dbg(9, "[V1]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1, y, (size_t)(actual_y_size));
-                // copy the U layer into the buffer
-                //dbg(9, "[V2]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_u, u, (size_t)(actual_u_size));
-                // copy the V layer into the buffer
-                //dbg(9, "[V3]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_v, v, (size_t)(actual_v_size));
-                //dbg(9, "[V4]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-            }
-        }
-    }
+    copy_incoming_video_frame(video_buffer_1, video_buffer_1_size, width, height, y, u, v,
+                              ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_cb(friend_number, width, height, ystride, ustride, vstride);
 }
@@ -2916,44 +2924,8 @@ void toxav_video_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, uint16
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data, uint64_t pts)
 {
-    if(video_buffer_1 != NULL)
-    {
-        if((y) && (u) && (v))
-        {
-            // dbg(9, "[V0]ys=%d us=%d vs=%d",
-            //    (int)video_buffer_1_y_size,
-            //    (int)video_buffer_1_u_size,
-            //    (int)video_buffer_1_v_size);
-            int actual_y_size = max(width, abs(ystride)) * height;
-            int actual_u_size = max(width/2, abs(ustride)) * (height/2);
-            int actual_v_size = max(width/2, abs(vstride)) * (height/2);
-            video_buffer_1_u = (uint8_t *)(video_buffer_1 + actual_y_size);
-            video_buffer_1_v = (uint8_t *)(video_buffer_1 + actual_y_size + actual_u_size);
-
-            if((actual_y_size + actual_u_size + actual_v_size) > video_buffer_1_size)
-            {
-                dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
-                    (int)(actual_y_size + actual_u_size + actual_v_size),
-                    (int)video_buffer_1_size);
-                // clear out any data in the video buffer
-                // TODO: with all "0" the video frame is all green!
-                memset(video_buffer_1, 0, video_buffer_1_size);
-            }
-            else
-            {
-                // copy the Y layer into the buffer
-                //dbg(9, "[V1]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1, y, (size_t)(actual_y_size));
-                // copy the U layer into the buffer
-                //dbg(9, "[V2]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_u, u, (size_t)(actual_u_size));
-                // copy the V layer into the buffer
-                //dbg(9, "[V3]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-                memcpy(video_buffer_1_v, v, (size_t)(actual_v_size));
-                //dbg(9, "[V4]video_buffer_1=%p,y=%p,u=%p,v=%p", video_buffer_1, y, u, v);
-            }
-        }
-    }
+    copy_incoming_video_frame(video_buffer_1, video_buffer_1_size, width, height, y, u, v,
+                              ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_pts_cb(friend_number, width, height, ystride, ustride, vstride, pts);
 }
