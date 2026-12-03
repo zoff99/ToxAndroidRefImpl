@@ -260,6 +260,20 @@ typedef struct video_in_slot_s
 
 static video_in_slot_t video_in_slot[JNI_MAX_CALLS];
 
+/* Java can hand us a new direct ByteBuffer (or take it away) at any
+ * moment, while a toxav callback thread is copying a frame into the old
+ * one. Two things keep that safe:
+ *
+ *  - a global reference per slot, so the ByteBuffer object (and with it
+ *    its native memory) stays alive until WE release it, even if Java
+ *    already dropped its own reference
+ *  - one mutex around "change the pointer" and "write into the pointer",
+ *    so a copy can never run against a buffer that is being replaced
+ *
+ * The Java callbacks are always called OUTSIDE this mutex. */
+static jobject video_in_slot_ref[JNI_MAX_CALLS] = { NULL, NULL };
+static pthread_mutex_t video_slot_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 /* Per call incoming audio info. The old global_* values below are kept as
  * "slot 0" aliases so existing single call readers do not change. */
 typedef struct audio_in_slot_s
@@ -2881,35 +2895,54 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot(JN
         return 0;
     }
 
-    JNIEnv *jnienv2;
-    jnienv2 = jni_getenv();
+    JNIEnv *jnienv2 = jni_getenv();
 
-    if (buffer == NULL)
+    if (jnienv2 == NULL)
     {
-        video_in_slot[slot].buf = NULL;
-        video_in_slot[slot].size = 0;
-        video_in_slot[slot].width = 0;
-        video_in_slot[slot].height = 0;
-
-        if (slot == 0)
-        {
-            video_buffer_1 = NULL;
-            video_buffer_1_size = 0;
-        }
-
         return 0;
     }
 
-    uint8_t *buf = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer);
-    jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer);
+    uint8_t *buf = NULL;
+    jlong capacity = 0;
+    jobject new_ref = NULL;
+
+    if (buffer != NULL)
+    {
+        buf = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer);
+        capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer);
+
+        if ((buf == NULL) || (capacity <= 0))
+        {
+            /* not a direct buffer, or an empty one: treat it as "no buffer"
+             * instead of storing a pointer we must not write into */
+            dbg(0, "set_JNI_video_buffer_slot:slot=%d not a usable direct buffer", (int)slot);
+            buf = NULL;
+            capacity = 0;
+        }
+        else
+        {
+            /* keep the buffer alive until we replace it ourselves */
+            new_ref = (*jnienv2)->NewGlobalRef(jnienv2, buffer);
+
+            if (new_ref == NULL)
+            {
+                dbg(0, "set_JNI_video_buffer_slot:slot=%d NewGlobalRef failed", (int)slot);
+                return 0;
+            }
+        }
+    }
+
+    jobject old_ref = NULL;
+
+    pthread_mutex_lock(&video_slot_mutex);
+
+    old_ref = video_in_slot_ref[slot];
+    video_in_slot_ref[slot] = new_ref;
 
     video_in_slot[slot].buf = buf;
     video_in_slot[slot].size = (long)capacity;
     video_in_slot[slot].width = (int)frame_width_px;
     video_in_slot[slot].height = (int)frame_height_px;
-
-    dbg(9, "set_JNI_video_buffer_slot:slot=%d buf=%p size=%d w=%d h=%d",
-        (int)slot, buf, (int)capacity, (int)frame_width_px, (int)frame_height_px);
 
     if (slot == 0)
     {
@@ -2917,12 +2950,32 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot(JN
         video_buffer_1_size = (long)capacity;
         video_buffer_1_width = (int)frame_width_px;
         video_buffer_1_height = (int)frame_height_px;
-        video_buffer_1_y_size = (int)(frame_width_px * frame_height_px);
+        video_buffer_1_y_size = (int)((long)frame_width_px * frame_height_px);
         video_buffer_1_u_size = (int)(video_buffer_1_y_size / 4);
         video_buffer_1_v_size = (int)(video_buffer_1_y_size / 4);
-        video_buffer_1_u = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size);
-        video_buffer_1_v = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size + video_buffer_1_u_size);
+
+        if (buf != NULL)
+        {
+            video_buffer_1_u = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size);
+            video_buffer_1_v = (uint8_t *)(video_buffer_1 + video_buffer_1_y_size + video_buffer_1_u_size);
+        }
+        else
+        {
+            video_buffer_1_u = NULL;
+            video_buffer_1_v = NULL;
+        }
     }
+
+    pthread_mutex_unlock(&video_slot_mutex);
+
+    /* only now the old buffer can go away, no copy can be using it */
+    if (old_ref != NULL)
+    {
+        (*jnienv2)->DeleteGlobalRef(jnienv2, old_ref);
+    }
+
+    dbg(9, "set_JNI_video_buffer_slot:slot=%d buf=%p size=%d w=%d h=%d",
+        (int)slot, buf, (int)capacity, (int)frame_width_px, (int)frame_height_px);
 
     return (jlong)capacity;
 }
@@ -3098,14 +3151,59 @@ static void copy_incoming_video_frame(uint8_t *dst, long dst_size,
     memcpy(dst_v, v, (size_t)(actual_v_size));
 }
 
+/*
+ * Copy a decoded frame into the buffer of one call slot. The mutex makes
+ * sure the buffer cannot be replaced or freed while we write into it.
+ * Never call Java from inside this function.
+ */
+static void copy_incoming_video_frame_slot(int slot, uint16_t width, uint16_t height,
+                                           const uint8_t *y, const uint8_t *u, const uint8_t *v,
+                                           int32_t ystride, int32_t ustride, int32_t vstride)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&video_slot_mutex);
+    copy_incoming_video_frame(video_in_slot[slot].buf, video_in_slot[slot].size, width, height, y, u, v,
+                              ystride, ustride, vstride);
+    pthread_mutex_unlock(&video_slot_mutex);
+}
+
+/* Same for a H264 frame: copy it into the slot buffer under the mutex. */
+static void copy_incoming_h264_frame_slot(int slot, const uint8_t *buf, uint32_t buf_size)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    if ((buf == NULL) || (buf_size == 0))
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&video_slot_mutex);
+
+    uint8_t *dst = video_in_slot[slot].buf;
+    const long dst_size = video_in_slot[slot].size;
+
+    if ((dst != NULL) && (dst_size > 0) && ((long)buf_size <= dst_size))
+    {
+        memcpy(dst, buf, (size_t)buf_size);
+    }
+
+    pthread_mutex_unlock(&video_slot_mutex);
+}
+
 void toxav_video_receive_frame_cb_(ToxAV *av, uint32_t friend_number, uint16_t width, uint16_t height,
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data)
 {
     const int slot = slot_for_friend(friend_number);
 
-    copy_incoming_video_frame(video_in_slot[slot].buf, video_in_slot[slot].size, width, height, y, u, v,
-                              ystride, ustride, vstride);
+    copy_incoming_video_frame_slot(slot, width, height, y, u, v, ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_cb(friend_number, width, height, ystride, ustride, vstride);
 }
@@ -3116,8 +3214,7 @@ void toxav_video_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, uint16
 {
     const int slot = slot_for_friend(friend_number);
 
-    copy_incoming_video_frame(video_in_slot[slot].buf, video_in_slot[slot].size, width, height, y, u, v,
-                              ystride, ustride, vstride);
+    copy_incoming_video_frame_slot(slot, width, height, y, u, v, ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_pts_cb(friend_number, width, height, ystride, ustride, vstride, pts);
 }
@@ -3126,32 +3223,8 @@ void toxav_video_receive_frame_h264_cb_(ToxAV *av, uint32_t friend_number, const
                                         const uint32_t buf_size, void *user_data)
 {
     const int slot = slot_for_friend(friend_number);
-    uint8_t *h264_buf = video_in_slot[slot].buf;
-    const long h264_buf_size = video_in_slot[slot].size;
 
-    if(h264_buf != NULL)
-    {
-        if((buf) && (buf_size > 0) && ((long)buf_size <= h264_buf_size))
-        {
-            memcpy(h264_buf, buf, (size_t)(buf_size));
-
-            if(buf_size > 8)
-            {
-#if 0
-                dbg(9, "v_receive_frame_h264_cb:size=%d", buf_size);
-                dbg(9, "v_receive_frame_h264_cb:%d %d %d %d %d %d h %d %d",
-                    h264_buf[0],
-                    h264_buf[1],
-                    h264_buf[2],
-                    h264_buf[3],
-                    h264_buf[4],
-                    h264_buf[5],
-                    h264_buf[buf_size-2],
-                    h264_buf[buf_size-1]);
-#endif
-            }
-        }
-    }
+    copy_incoming_h264_frame_slot(slot, buf, buf_size);
 
     android_toxav_callback_video_receive_frame_h264_cb(friend_number, buf_size);
 }
