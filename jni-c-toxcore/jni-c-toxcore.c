@@ -3028,7 +3028,9 @@ void toxav_video_receive_frame_cb_(ToxAV *av, uint32_t friend_number, uint16_t w
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data)
 {
-    copy_incoming_video_frame(video_buffer_1, video_buffer_1_size, width, height, y, u, v,
+    const int slot = slot_for_friend(friend_number);
+
+    copy_incoming_video_frame(video_in_slot[slot].buf, video_in_slot[slot].size, width, height, y, u, v,
                               ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_cb(friend_number, width, height, ystride, ustride, vstride);
@@ -3038,7 +3040,9 @@ void toxav_video_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, uint16
                                    const uint8_t *y, const uint8_t *u, const uint8_t *v, int32_t ystride, int32_t ustride, int32_t vstride,
                                    void *user_data, uint64_t pts)
 {
-    copy_incoming_video_frame(video_buffer_1, video_buffer_1_size, width, height, y, u, v,
+    const int slot = slot_for_friend(friend_number);
+
+    copy_incoming_video_frame(video_in_slot[slot].buf, video_in_slot[slot].size, width, height, y, u, v,
                               ystride, ustride, vstride);
 
     android_toxav_callback_video_receive_frame_pts_cb(friend_number, width, height, ystride, ustride, vstride, pts);
@@ -3047,26 +3051,29 @@ void toxav_video_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, uint16
 void toxav_video_receive_frame_h264_cb_(ToxAV *av, uint32_t friend_number, const uint8_t *buf,
                                         const uint32_t buf_size, void *user_data)
 {
-    if(video_buffer_1 != NULL)
+    const int slot = slot_for_friend(friend_number);
+    uint8_t *h264_buf = video_in_slot[slot].buf;
+    const long h264_buf_size = video_in_slot[slot].size;
+
+    if(h264_buf != NULL)
     {
-        if((buf) && (buf_size > 0))
+        if((buf) && (buf_size > 0) && ((long)buf_size <= h264_buf_size))
         {
-            // memset(video_buffer_1, 0, video_buffer_1_size);
-            memcpy(video_buffer_1, buf, (size_t)(buf_size));
+            memcpy(h264_buf, buf, (size_t)(buf_size));
 
             if(buf_size > 8)
             {
 #if 0
                 dbg(9, "v_receive_frame_h264_cb:size=%d", buf_size);
                 dbg(9, "v_receive_frame_h264_cb:%d %d %d %d %d %d h %d %d",
-                    video_buffer_1[0],
-                    video_buffer_1[1],
-                    video_buffer_1[2],
-                    video_buffer_1[3],
-                    video_buffer_1[4],
-                    video_buffer_1[5],
-                    video_buffer_1[buf_size-2],
-                    video_buffer_1[buf_size-1]);
+                    h264_buf[0],
+                    h264_buf[1],
+                    h264_buf[2],
+                    h264_buf[3],
+                    h264_buf[4],
+                    h264_buf[5],
+                    h264_buf[buf_size-2],
+                    h264_buf[buf_size-1]);
 #endif
             }
         }
