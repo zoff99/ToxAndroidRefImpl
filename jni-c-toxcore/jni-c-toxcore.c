@@ -2645,15 +2645,15 @@ void toxav_audio_receive_frame_cb_(ToxAV *av, uint32_t friend_number, const int1
     const int slot = slot_for_friend(friend_number);
 
     audio_in_slot[slot].friend_number = (int32_t)friend_number;
-    audio_in_slot[slot].sample_rate = sampling_rate;
-    audio_in_slot[slot].channels = channels;
+    audio_in_slot[slot].sample_rate = (sampling_rate > 0) ? sampling_rate : 48000;
+    audio_in_slot[slot].channels = (channels > 0) ? channels : 1;
 
     if (slot == 0)
     {
         /* old single call globals, kept in sync for slot 0 */
         global_videocall_audio_acitve_num = friend_number;
-        global_videocall_audio_sample_rate = sampling_rate;
-        global_videocall_audio_channels = channels;
+        global_videocall_audio_sample_rate = (sampling_rate > 0) ? (int)sampling_rate : 48000;
+        global_videocall_audio_channels = (channels > 0) ? (int)channels : 1;
     }
 
     pthread_mutex_unlock(&group_audio___mutex);
@@ -2700,15 +2700,15 @@ void toxav_audio_receive_frame_pts_cb_(ToxAV *av, uint32_t friend_number, const 
     const int slot = slot_for_friend(friend_number);
 
     audio_in_slot[slot].friend_number = (int32_t)friend_number;
-    audio_in_slot[slot].sample_rate = sampling_rate;
-    audio_in_slot[slot].channels = channels;
+    audio_in_slot[slot].sample_rate = (sampling_rate > 0) ? sampling_rate : 48000;
+    audio_in_slot[slot].channels = (channels > 0) ? channels : 1;
 
     if (slot == 0)
     {
         /* old single call globals, kept in sync for slot 0 */
         global_videocall_audio_acitve_num = friend_number;
-        global_videocall_audio_sample_rate = sampling_rate;
-        global_videocall_audio_channels = channels;
+        global_videocall_audio_sample_rate = (sampling_rate > 0) ? (int)sampling_rate : 48000;
+        global_videocall_audio_channels = (channels > 0) ? (int)channels : 1;
     }
 
     pthread_mutex_unlock(&group_audio___mutex);
@@ -3036,8 +3036,23 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1audio_1buffer2(JNIEnv 
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+    if (audio_buffer2 == NULL)
+    {
+        audio_buffer_pcm_2 = NULL;
+        audio_buffer_pcm_2_size = 0;
+        return;
+    }
+
     audio_buffer_pcm_2 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, audio_buffer2);
     jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, audio_buffer2);
+
+    if ((audio_buffer_pcm_2 == NULL) || (capacity <= 0))
+    {
+        audio_buffer_pcm_2 = NULL;
+        audio_buffer_pcm_2_size = 0;
+        return;
+    }
+
     audio_buffer_pcm_2_size = (long)capacity;
     dbg(9, "audio_buffer_2_=================================");
     dbg(9, "audio_buffer_2_=================================");
@@ -6420,6 +6435,24 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
         report_friend = (long)audio_in_slot[primary_slot].friend_number;
     }
 
+    /* These two values are used as divisors below. A zero here would be
+     * a division by zero, which kills the process, so clamp them. */
+    if (global_videocall_audio_channels <= 0)
+    {
+        global_videocall_audio_channels = 1;
+    }
+
+    if (global_videocall_audio_sample_rate <= 0)
+    {
+        global_videocall_audio_sample_rate = 48000;
+    }
+
+    if ((channles <= 0) || (sample_rate <= 0) || (want_ms_output <= 0))
+    {
+        pthread_mutex_unlock(&group_audio___mutex);
+        return -1;
+    }
+
     if (audio_buffer_pcm_2 == NULL)
     {
         // callback with sample_count == 0
@@ -6435,10 +6468,22 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
     {
         if (global_group_audio_peerbuffers_buffer)
         {
-            const int want_sample_count = (int)(sample_rate * want_ms_output / 1000) * channles;
+            const long want_long = ((long)sample_rate * want_ms_output / 1000) * channles;
 
-            if ((want_sample_count <= 0) || (want_sample_count > GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES))
+            if ((want_long <= 0) || (want_long > GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES))
             {
+                pthread_mutex_unlock(&group_audio___mutex);
+                return -1;
+            }
+
+            const int want_sample_count = (int)want_long;
+
+            /* The playback buffer belongs to Java. Never write more into
+             * it than it can hold, that would corrupt the Java heap. */
+            if (((long)want_sample_count * 2) > audio_buffer_pcm_2_size)
+            {
+                dbg(0, "process_incoming_videocall_audio:playback buffer too small need=%d have=%d",
+                    (int)(want_sample_count * 2), (int)audio_buffer_pcm_2_size);
                 pthread_mutex_unlock(&group_audio___mutex);
                 return -1;
             }
