@@ -3144,27 +3144,78 @@ static void copy_incoming_video_frame(uint8_t *dst, long dst_size,
         return;
     }
 
-    int actual_y_size = max(width, abs(ystride)) * height;
-    int actual_u_size = max(width / 2, abs(ustride)) * (height / 2);
-    int actual_v_size = max(width / 2, abs(vstride)) * (height / 2);
+    if ((width == 0) || (height == 0) || (dst_size <= 0))
+    {
+        return;
+    }
 
-    uint8_t *dst_u = (uint8_t *)(dst + actual_y_size);
-    uint8_t *dst_v = (uint8_t *)(dst + actual_y_size + actual_u_size);
+    /* The strides come from the network. Compute in 64 bit and reject
+     * anything implausible BEFORE it is used in a memcpy size, otherwise
+     * a bad frame could make us copy gigabytes and crash the process.
+     * abs(INT32_MIN) is undefined, so widen first and negate by hand. */
+    int64_t ys = (int64_t)ystride;
+    int64_t us = (int64_t)ustride;
+    int64_t vs = (int64_t)vstride;
 
-    if ((actual_y_size + actual_u_size + actual_v_size) > dst_size)
+    if (ys < 0)
+    {
+        ys = -ys;
+    }
+
+    if (us < 0)
+    {
+        us = -us;
+    }
+
+    if (vs < 0)
+    {
+        vs = -vs;
+    }
+
+    if (ys < (int64_t)width)
+    {
+        ys = (int64_t)width;
+    }
+
+    if (us < (int64_t)(width / 2))
+    {
+        us = (int64_t)(width / 2);
+    }
+
+    if (vs < (int64_t)(width / 2))
+    {
+        vs = (int64_t)(width / 2);
+    }
+
+    /* 8192 pixels per line and 8192 lines is far above anything we send */
+    if ((width > 8192) || (height > 8192) || (ys > 65536) || (us > 65536) || (vs > 65536))
+    {
+        dbg(0, "copy_incoming_video_frame:implausible frame w=%d h=%d strides=%d %d %d",
+            (int)width, (int)height, (int)ystride, (int)ustride, (int)vstride);
+        return;
+    }
+
+    const int64_t actual_y_size = ys * (int64_t)height;
+    const int64_t actual_u_size = us * (int64_t)(height / 2);
+    const int64_t actual_v_size = vs * (int64_t)(height / 2);
+    const int64_t total_size = actual_y_size + actual_u_size + actual_v_size;
+
+    if (total_size > (int64_t)dst_size)
     {
         dbg(9, "Video buffer too small for incoming frame frame=%d buffer=%d",
-            (int)(actual_y_size + actual_u_size + actual_v_size),
-            (int)dst_size);
+            (int)total_size, (int)dst_size);
         // clear out any data in the video buffer
         // TODO: with all "0" the video frame is all green!
         memset(dst, 0, (size_t)dst_size);
         return;
     }
 
-    memcpy(dst, y, (size_t)(actual_y_size));
-    memcpy(dst_u, u, (size_t)(actual_u_size));
-    memcpy(dst_v, v, (size_t)(actual_v_size));
+    uint8_t *dst_u = (uint8_t *)(dst + actual_y_size);
+    uint8_t *dst_v = (uint8_t *)(dst + actual_y_size + actual_u_size);
+
+    memcpy(dst, y, (size_t)actual_y_size);
+    memcpy(dst_u, u, (size_t)actual_u_size);
+    memcpy(dst_v, v, (size_t)actual_v_size);
 }
 
 /*
