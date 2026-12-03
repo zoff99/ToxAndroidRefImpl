@@ -479,10 +479,15 @@ jstring c_safe_string_from_java(const char *instr, size_t len);
 void videocall_audio_alloc_peer_buffer();
 void videocall_audio_free_peer_buffer();
 void videocall_audio_clear_peer_buffer();
+void videocall_audio_clear_peer_buffer_slot(int slot);
 uint32_t videocall_audio_get_samples_in_buffer();
+uint32_t videocall_audio_get_samples_in_buffer_slot(int slot);
 uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count);
+uint32_t videocall_audio_any_have_sample_count_in_buffer_count_slot(uint32_t sample_count, int slot);
 void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples);
+void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, int slot);
 void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer);
+void videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot);
 int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_output, int channles, int sample_rate, int send_empty_buffer);
 
 int16_t *upsample_to_48khz(int16_t *pcm, size_t sample_count, uint8_t channels, uint32_t sampling_rate, uint32_t *sample_count_new);
@@ -11061,7 +11066,8 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1audio_1send_1frame(JNIEnv
 
 void videocall_audio_alloc_peer_buffer()
 {
-    uint32_t num_peers = 1;
+    /* one pipe per call slot, so two calls can no longer mix their raw PCM */
+    uint32_t num_peers = JNI_MAX_CALLS;
     global___audio_group_ret_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
     global___audio_group_temp_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
 
@@ -11071,6 +11077,31 @@ void videocall_audio_alloc_peer_buffer()
     global_group_audio_peerbuffers_buffer_start_pos = (size_t *)calloc(1, (size_t)(num_peers * sizeof(size_t)));
     global_group_audio_peerbuffers_buffer_end_pos = (size_t *)calloc(1, (size_t)(num_peers * sizeof(size_t)));
     global_group_audio_peerbuffers = num_peers;
+}
+
+/* Clear only the pipe of one call slot. */
+void videocall_audio_clear_peer_buffer_slot(int slot)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    if (global_group_audio_peerbuffers_buffer)
+    {
+        memset(global_group_audio_peerbuffers_buffer + (GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * slot), 0,
+               GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
+    }
+
+    if (global_group_audio_peerbuffers_buffer_start_pos)
+    {
+        global_group_audio_peerbuffers_buffer_start_pos[slot] = 0;
+    }
+
+    if (global_group_audio_peerbuffers_buffer_end_pos)
+    {
+        global_group_audio_peerbuffers_buffer_end_pos[slot] = 0;
+    }
 }
 
 void videocall_audio_clear_peer_buffer()
@@ -11108,26 +11139,41 @@ void videocall_audio_free_peer_buffer()
     global_group_audio_peerbuffers_buffer_end_pos = NULL;
 }
 
-uint32_t videocall_audio_get_samples_in_buffer()
+uint32_t videocall_audio_get_samples_in_buffer_slot(int slot)
 {
-    uint32_t peernumber = 0;
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return 0;
+    }
+
+    uint32_t peernumber = (uint32_t)slot;
     return (uint32_t)(Pipe_getUsed(
                 &global_group_audio_peerbuffers_buffer_start_pos[peernumber],
                 &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) * 2);
 }
 
-uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count)
+uint32_t videocall_audio_get_samples_in_buffer()
+{
+    return videocall_audio_get_samples_in_buffer_slot(0);
+}
+
+uint32_t videocall_audio_any_have_sample_count_in_buffer_count_slot(uint32_t sample_count, int slot)
 {
     uint32_t ret = 0;
 
     uint32_t has_samples;
-    has_samples = videocall_audio_get_samples_in_buffer();
+    has_samples = videocall_audio_get_samples_in_buffer_slot(slot);
     if (has_samples >= sample_count)
     {
         ret++;
     }
 
     return ret;
+}
+
+uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_count)
+{
+    return videocall_audio_any_have_sample_count_in_buffer_count_slot(sample_count, 0);
 }
 
 void videocall_audio_add_buffer__OLD_UNUSED(const int16_t *pcm, uint32_t num_samples)
@@ -11152,7 +11198,17 @@ void videocall_audio_add_buffer__OLD_UNUSED(const int16_t *pcm, uint32_t num_sam
 
 void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples)
 {
-    uint32_t peernumber = 0;
+    videocall_audio_add_buffer_slot(pcm, num_samples, 0);
+}
+
+void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, int slot)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    uint32_t peernumber = (uint32_t)slot;
     size_t write_bytes = (size_t)(num_samples * 2);
     size_t *rptr = global_group_audio_peerbuffers_buffer_start_pos + peernumber;
     size_t *wptr = global_group_audio_peerbuffers_buffer_end_pos + peernumber;
@@ -11186,7 +11242,17 @@ void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples)
 
 void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer)
 {
-    uint32_t peernumber = 0;
+    videocall_audio_read_buffer_slot(num_samples, ret_buffer, 0);
+}
+
+void videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot)
+{
+    if ((slot < 0) || (slot >= JNI_MAX_CALLS))
+    {
+        return;
+    }
+
+    uint32_t peernumber = (uint32_t)slot;
 
     if (!ret_buffer)
     {
