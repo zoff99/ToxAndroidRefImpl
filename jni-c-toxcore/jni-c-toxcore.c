@@ -3168,13 +3168,32 @@ void android_toxav_callback_call_cb(uint32_t friend_number, bool audio_enabled, 
 
 void toxav_call_cb_(ToxAV *av, uint32_t friend_number, bool audio_enabled, bool video_enabled, void *user_data)
 {
-    // clear jni incoming audio buffer
-    if (audio_buffer_pcm_2 != NULL)
+    /* A new incoming call must not wipe the audio of a call that is already
+     * running. Only clear the shared playback buffer when no other call is
+     * active, and only clear the pipe of the slot this friend belongs to. */
+    int slot = slot_for_friend(friend_number);
+    int other_call_active = 0;
+    int i;
+
+    for (i = 0; i < JNI_MAX_CALLS; i++)
     {
-        memset((void *)audio_buffer_pcm_2, 0,(size_t)audio_buffer_pcm_2_size);
+        if ((call_slot_friend[i] >= 0) && (call_slot_friend[i] != (int32_t)friend_number))
+        {
+            other_call_active = 1;
+        }
     }
+
+    if (other_call_active == 0)
+    {
+        // clear jni incoming audio buffer
+        if (audio_buffer_pcm_2 != NULL)
+        {
+            memset((void *)audio_buffer_pcm_2, 0,(size_t)audio_buffer_pcm_2_size);
+        }
+    }
+
     pthread_mutex_lock(&group_audio___mutex);
-    videocall_audio_clear_peer_buffer();
+    videocall_audio_clear_peer_buffer_slot(slot);
     pthread_mutex_unlock(&group_audio___mutex);
 
     android_toxav_callback_call_cb(friend_number, audio_enabled, video_enabled);
