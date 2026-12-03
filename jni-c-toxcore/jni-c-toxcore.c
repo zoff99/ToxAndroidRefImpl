@@ -856,7 +856,27 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
                 int local_discovery_enabled_, const uint8_t *passphrase, size_t passphrase_len,
                 int enable_ipv6, int force_udp_mode)
 {
-    if (pthread_mutex_init(&group_audio___mutex, NULL) != 0)
+    /* The audio mutex is also held while we call into Java (the playback
+     * callback). Java may call back into JNI on the SAME thread, for
+     * example set_call_slot() when a call ends. With a normal mutex that
+     * is an instant deadlock, so make it recursive. */
+    pthread_mutexattr_t audio_mutex_attr;
+
+    if (pthread_mutexattr_init(&audio_mutex_attr) != 0)
+    {
+        return NULL;
+    }
+
+    if (pthread_mutexattr_settype(&audio_mutex_attr, PTHREAD_MUTEX_RECURSIVE) != 0)
+    {
+        pthread_mutexattr_destroy(&audio_mutex_attr);
+        return NULL;
+    }
+
+    const int audio_mutex_res = pthread_mutex_init(&group_audio___mutex, &audio_mutex_attr);
+    pthread_mutexattr_destroy(&audio_mutex_attr);
+
+    if (audio_mutex_res != 0)
     {
         return NULL;
     }
