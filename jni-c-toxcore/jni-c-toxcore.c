@@ -1593,6 +1593,30 @@ JNIEnv *jni_getenv()
     return env_this;
 }
 
+/*
+ * A Java callback that throws leaves a PENDING EXCEPTION on the JNIEnv.
+ * The next JNI call on that thread then aborts the whole process with
+ * "JNI DETECTED ERROR IN APPLICATION: ... with pending exception"
+ * (this is checked even harder when -Xcheck:jni is on).
+ *
+ * Every AV callback below therefore clears a pending exception right
+ * after the call. The Java side logs its own errors, one bad frame must
+ * never take the tox thread down.
+ */
+static void jni_clear_pending_exception(JNIEnv *env)
+{
+    if (env == NULL)
+    {
+        return;
+    }
+
+    if ((*env)->ExceptionCheck(env) == JNI_TRUE)
+    {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+}
+
 
 JNIEnv *AttachJava()
 {
@@ -2554,6 +2578,8 @@ void android_toxav_callback_call_state_cb(uint32_t friend_number, uint32_t state
     jnienv2 = jni_getenv();
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_state_cb_method, (jlong)(unsigned long long)friend_number, (jint)state);
+    jni_clear_pending_exception(jnienv2);
+
 }
 void toxav_call_state_cb_(ToxAV *av, uint32_t friend_number, uint32_t state, void *user_data)
 {
@@ -2567,6 +2593,8 @@ void android_toxav_callback_bit_rate_status_cb(uint32_t friend_number, uint32_t 
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_bit_rate_status_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)audio_bit_rate, (jlong)(unsigned long long)video_bit_rate);
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void toxav_bit_rate_status_cb_(ToxAV *av, uint32_t friend_number, uint32_t audio_bit_rate, uint32_t video_bit_rate,
@@ -2584,6 +2612,8 @@ void android_toxav_callback_call_comm_cb(uint32_t friend_number, TOXAV_CALL_COMM
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_comm_cb_method, (jlong)friend_number,
                                      (jlong)comm_value, (jlong)comm_number);
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void toxav_call_comm_cb_(ToxAV *av, uint32_t friend_number, TOXAV_CALL_COMM_INFO comm_value,
@@ -2604,6 +2634,8 @@ void android_toxav_callback_audio_receive_frame_cb(uint32_t friend_number, size_
                                      (jlong)sample_count, (jint)channels,
                                      (jlong)sampling_rate
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void android_toxav_callback_audio_receive_frame_pts_cb(uint32_t friend_number, size_t sample_count, uint8_t channels,
@@ -2618,6 +2650,8 @@ void android_toxav_callback_audio_receive_frame_pts_cb(uint32_t friend_number, s
                                      (jlong)sampling_rate,
                                      (jlong)(unsigned long long)pts
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 /**
@@ -2753,6 +2787,8 @@ void android_toxav_callback_video_receive_frame_cb(uint32_t friend_number, uint1
                                      (jlong)(unsigned long long)ystride,
                                      (jlong)(unsigned long long)ustride, (jlong)(unsigned long long)vstride
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void android_toxav_callback_video_receive_frame_pts_cb(uint32_t friend_number, uint16_t width, uint16_t height,
@@ -2767,6 +2803,8 @@ void android_toxav_callback_video_receive_frame_pts_cb(uint32_t friend_number, u
                                      (jlong)(unsigned long long)ustride, (jlong)(unsigned long long)vstride,
                                      (jlong)(unsigned long long)pts
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void android_toxav_callback_video_receive_frame_h264_cb(uint32_t friend_number, uint32_t buf_size)
@@ -2777,6 +2815,8 @@ void android_toxav_callback_video_receive_frame_h264_cb(uint32_t friend_number, 
                                      android_toxav_callback_video_receive_frame_h264_cb_method, (jlong)(unsigned long long)friend_number,
                                      (jlong)(unsigned long long)buf_size
                                     );
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 
@@ -3353,6 +3393,8 @@ void android_toxav_callback_call_cb(uint32_t friend_number, bool audio_enabled, 
     (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
                                      android_toxav_callback_call_cb_method, (jlong)(unsigned long long)friend_number, (jint)audio_enabled,
                                      (jint)video_enabled);
+    jni_clear_pending_exception(jnienv2);
+
 }
 
 void toxav_call_cb_(ToxAV *av, uint32_t friend_number, bool audio_enabled, bool video_enabled, void *user_data)
