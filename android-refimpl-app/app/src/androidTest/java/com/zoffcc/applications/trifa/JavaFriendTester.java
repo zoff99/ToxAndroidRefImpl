@@ -55,6 +55,7 @@ import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static androidx.test.espresso.screenshot.ViewInteractionCapture.captureToBitmap;
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 import static androidx.test.runner.lifecycle.Stage.RESUMED;
+import static com.zoffcc.applications.trifa.MainActivity.PREF__auto_accept_all_upto;
 import static com.zoffcc.applications.trifa.MainActivity.PREF__window_security;
 import static com.zoffcc.applications.trifa.TrifaToxService.orma;
 import static org.hamcrest.CoreMatchers.allOf;
@@ -113,6 +114,7 @@ public class JavaFriendTester
         setSharedPrefs();
         PREF__window_security = false;
         Log.i(TAG, "PREF__window_security:002=" + PREF__window_security);
+        PREF__auto_accept_all_upto = true;
 
         screenshot("001");
 
@@ -168,6 +170,7 @@ public class JavaFriendTester
         setSharedPrefs();
         PREF__window_security = false;
         Log.i(TAG, "PREF__window_security:001=" + PREF__window_security);
+        PREF__auto_accept_all_upto = true;
 
         // HINT: after we are online give it another 5 seconds
         wait_(5);
