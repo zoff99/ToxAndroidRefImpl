@@ -521,8 +521,8 @@ uint32_t videocall_audio_any_have_sample_count_in_buffer_count(uint32_t sample_c
 uint32_t videocall_audio_any_have_sample_count_in_buffer_count_slot(uint32_t sample_count, int slot);
 void videocall_audio_add_buffer(const int16_t *pcm, uint32_t num_samples);
 void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, int slot);
-void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer);
-void videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot);
+size_t videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer);
+size_t videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot);
 int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_output, int channles, int sample_rate, int send_empty_buffer);
 
 int16_t *upsample_to_48khz(int16_t *pcm, size_t sample_count, uint8_t channels, uint32_t sampling_rate, uint32_t *sample_count_new);
@@ -6742,10 +6742,23 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
                 return -1;
             }
 
-            uint32_t num_bufs_ready = videocall_audio_any_have_sample_count_in_buffer_count_slot(
-                                          (uint32_t)want_sample_count, primary_slot);
+            /* Play if ANY active call slot has samples. The old code only
+             * looked at the primary slot, so a quiet primary (e.g. right
+             * after a swap cleared both pipes) muted the whole playback
+             * while the other call kept buffering. */
+            int any_samples = 0;
 
-            if (num_bufs_ready < 1)
+            for (i = 0; i < JNI_MAX_CALLS; i++)
+            {
+                if ((call_slot_friend[i] >= 0) &&
+                    (videocall_audio_get_samples_in_buffer_slot(i) > 0))
+                {
+                    any_samples = 1;
+                    break;
+                }
+            }
+
+            if (any_samples == 0)
             {
                 if (send_empty_buffer == 1)
                 {
@@ -6765,33 +6778,22 @@ int process_incoming_videocall_audio_on_iterate(int delta_new, int want_ms_outpu
 
             int16_t *temp_buf = global___audio_group_temp_buf;
 
-            if (temp_buf)
+            if ((temp_buf != NULL) && (videocall_mix_buf != NULL))
             {
-                videocall_audio_read_buffer_slot((uint32_t)want_sample_count, temp_buf, primary_slot);
-                videocall_pcm_gain_percent(temp_buf, (size_t)want_sample_count,
-                                           audio_in_slot[primary_slot].play_gain_percent);
+                /* Start from silence, then add EVERY active slot that has
+                 * samples. No slot is privileged; read_buffer_slot()
+                 * zero-pads partial blocks, so a slot that is slightly
+                 * behind still contributes instead of being skipped. */
+                memset(temp_buf, 0, (size_t)(want_sample_count * 2));
 
-                /* Mix the other call in, but only if it has a full block
-                 * ready. A silent or not yet started call adds nothing, so
-                 * a single call produces exactly the old output. */
                 for (i = 0; i < JNI_MAX_CALLS; i++)
                 {
-                    if (i == primary_slot)
-                    {
-                        continue;
-                    }
-
                     if (call_slot_friend[i] < 0)
                     {
                         continue;
                     }
 
-                    if (videocall_mix_buf == NULL)
-                    {
-                        continue;
-                    }
-
-                    if (videocall_audio_any_have_sample_count_in_buffer_count_slot((uint32_t)want_sample_count, i) < 1)
+                    if (videocall_audio_get_samples_in_buffer_slot(i) == 0)
                     {
                         continue;
                     }
@@ -11657,6 +11659,11 @@ static int videocall_audio_pipe_ready(int slot)
 
 void videocall_audio_alloc_peer_buffer()
 {
+    /* Idempotent: drop any previous allocation (e.g. a group-audio
+     * allocation with a different peer count) before creating the two
+     * call pipes. */
+    videocall_audio_free_peer_buffer();
+
     /* one pipe per call slot, so two calls can no longer mix their raw PCM */
     uint32_t num_peers = JNI_MAX_CALLS;
     global___audio_group_ret_buf = (int16_t *)calloc(1, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
@@ -11712,9 +11719,14 @@ void videocall_audio_clear_peer_buffer()
     {
         memset(global___audio_group_temp_buf, 0, GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
     }
-    if (global_group_audio_peerbuffers_buffer)
+
+    /* Reset every call slot: data AND read/write positions. The old
+     * version zeroed only slot 0's bytes and left both slots' pointers,
+     * so readers kept draining "used" bytes of silence afterwards. */
+    int i;
+    for (i = 0; i < JNI_MAX_CALLS; i++)
     {
-        memset(global_group_audio_peerbuffers_buffer, 0, 1 * GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * 2);
+        videocall_audio_clear_peer_buffer_slot(i);
     }
 }
 
@@ -11750,9 +11762,10 @@ uint32_t videocall_audio_get_samples_in_buffer_slot(int slot)
     }
 
     uint32_t peernumber = (uint32_t)slot;
+    /* Pipe_getUsed() returns bytes; one int16 sample is 2 bytes. */
     return (uint32_t)(Pipe_getUsed(
                 &global_group_audio_peerbuffers_buffer_start_pos[peernumber],
-                &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) * 2);
+                &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) / 2);
 }
 
 uint32_t videocall_audio_get_samples_in_buffer()
@@ -11818,7 +11831,7 @@ void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, i
 
     /* one pipe holds GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES samples, a frame
      * that does not fit at all is dropped instead of overflowing */
-    if (num_samples > (uint32_t)GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES)
+    if (num_samples >= (uint32_t)GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES)
     {
         return;
     }
@@ -11855,35 +11868,40 @@ void videocall_audio_add_buffer_slot(const int16_t *pcm, uint32_t num_samples, i
     Pipe_write((const char *)pcm, write_bytes, buf, rptr, wptr);
 }
 
-void videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer)
+size_t videocall_audio_read_buffer(uint32_t num_samples, int16_t *ret_buffer)
 {
-    videocall_audio_read_buffer_slot(num_samples, ret_buffer, 0);
+    return videocall_audio_read_buffer_slot(num_samples, ret_buffer, 0);
 }
 
-void videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot)
+size_t videocall_audio_read_buffer_slot(uint32_t num_samples, int16_t *ret_buffer, int slot)
 {
-    if (!videocall_audio_pipe_ready(slot))
+    if ((!videocall_audio_pipe_ready(slot)) || (ret_buffer == NULL) || (num_samples == 0))
     {
-        return;
-    }
-
-    if ((!ret_buffer) || (num_samples == 0))
-    {
-        return;
+        return 0;
     }
 
     if (num_samples > (uint32_t)GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES)
     {
-        return;
+        return 0;
     }
 
-    uint32_t peernumber = (uint32_t)slot;
+    const uint32_t peernumber = (uint32_t)slot;
+    const size_t want_bytes = (size_t)num_samples * 2;
 
-    Pipe_read((char *)ret_buffer, (size_t)(num_samples * 2),
-            global_group_audio_peerbuffers_buffer,
-            global_group_audio_peerbuffers_buffer + (GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * peernumber),
-            global_group_audio_peerbuffers_buffer_start_pos + peernumber,
-            global_group_audio_peerbuffers_buffer_end_pos + peernumber);
+    const size_t got_bytes = Pipe_read((char *)ret_buffer, want_bytes,
+                                       global_group_audio_peerbuffers_buffer,
+                                       global_group_audio_peerbuffers_buffer + (GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES * peernumber),
+                                       global_group_audio_peerbuffers_buffer_start_pos + peernumber,
+                                       global_group_audio_peerbuffers_buffer_end_pos + peernumber);
+
+    /* Pipe_read() clamps to what is available. Never leave stale scratch
+     * data in the unfilled tail - pad with silence. */
+    if (got_bytes < want_bytes)
+    {
+        memset((char *)ret_buffer + got_bytes, 0, want_bytes - got_bytes);
+    }
+
+    return got_bytes;
 }
 
 
@@ -11944,9 +11962,10 @@ uint32_t group_audio_get_samples_in_buffer(uint32_t peernumber)
         return 0;
     }
 
+    /* Pipe_getUsed() returns bytes; one int16 sample is 2 bytes. */
     return (uint32_t)(Pipe_getUsed(
                 &global_group_audio_peerbuffers_buffer_start_pos[peernumber],
-                &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) * 2);
+                &global_group_audio_peerbuffers_buffer_end_pos[peernumber]) / 2);
 }
 
 // return how many buffers have more or equal to `sample_count` samples available to read
@@ -11978,7 +11997,9 @@ int16_t *group_audio_get_mixed_output_buffer(uint32_t num_samples)
     }
 
     // dbg(9, "group_audio_get_mixed_output_buffer:001");
-    uint32_t num_bufs_ready = group_audio_any_have_sample_count_in_buffer_count(num_samples);
+    /* Count peers with ANY samples: partial blocks are mixed too (the
+     * per-peer read below is zero-padded via memset). */
+    uint32_t num_bufs_ready = group_audio_any_have_sample_count_in_buffer_count(1);
     // dbg(9, "group_audio_get_mixed_output_buffer:002");
     // dbg(9, "group_audio_get_mixed_output_buffer:num_bufs_ready=%d", num_bufs_ready);
 
@@ -12045,7 +12066,7 @@ int16_t *group_audio_get_mixed_output_buffer(uint32_t num_samples)
     for(i=0;i<global_group_audio_peerbuffers;i++)
     {
         has_samples = group_audio_get_samples_in_buffer(i);
-        if (has_samples >= num_samples)
+        if (has_samples > 0)
         {
             // read and mix from this buffer
             memset((void *)temp_buf, 0, buf_size);
@@ -12252,7 +12273,7 @@ int16_t *upsample_to_48khz(int16_t *pcm, size_t sample_count, uint8_t channels, 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wbad-function-cast"
             // we are converting the returned "float" to "int16_t"
-            *new_pcm_buffer_pos = (int16_t)interpolate_linear(*pcm, *pcm_next, j/upsample_factor);
+            *new_pcm_buffer_pos = (int16_t)interpolate_linear(*pcm, *pcm_next, (float)j / (float)upsample_factor);
 #pragma GCC diagnostic pop
 
             new_pcm_buffer_pos++;
