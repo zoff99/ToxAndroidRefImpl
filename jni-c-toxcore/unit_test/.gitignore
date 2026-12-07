@@ -16,3 +16,4 @@
 !harness.h
 !test_*.c
 !function_*.c
+!tsan.supp

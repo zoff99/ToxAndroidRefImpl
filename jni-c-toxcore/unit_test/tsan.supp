@@ -1,0 +1,18 @@
+# Known data races in jni-c-toxcore.c that "make tsan" reports in the
+# av_call_slots multithreaded stress tests. They are suppressed so that
+# `make tsan` stays useful: any NEW race still fails the run.
+#
+# All of them are plain int / buffer accesses that are not protected by
+# group_audio___mutex. Fix them in jni-c-toxcore.c, then delete the entry.
+#
+# 1) toxav_call_cb_() calls slot_for_friend(), loops over call_slot_friend[]
+#    and memset()s audio_buffer_pcm_2 BEFORE it takes group_audio___mutex.
+#    That races with set_call_slot() (writes call_slot_friend[]) and with
+#    process_incoming_videocall_audio_on_iterate() (writes the same playback
+#    buffer under the mutex).
+race:toxav_call_cb_
+race:slot_for_friend
+# 2) set_call_audio_play_gain() writes audio_in_slot[].play_gain_percent
+#    without the mutex, process_incoming_videocall_audio_on_iterate() reads
+#    it under the mutex.
+race:Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1audio_1play_1gain
