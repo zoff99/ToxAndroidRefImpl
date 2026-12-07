@@ -1591,7 +1591,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1audio_1play_1gain(JNI
         return;
     }
 
+    /* The audio mixer reads the gain while it owns the call audio mutex,
+     * so we must own it too while we write the new value. */
+    if (av_audio_mutex_lock() == 0)
+    {
+        dbg(0, "set_call_audio_play_gain:ERROR could not lock the audio mutex, gain not changed");
+        return;
+    }
+
     audio_in_slot[slot].play_gain_percent = (int)percent;
+
+    av_audio_mutex_unlock();
 }
 
 /* Extracted from ../jni-c-toxcore.c: Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot */

@@ -4655,6 +4655,31 @@ static int check_playback_buffer_untouched(void)
     return all_bytes_equal(g_play.data, g_play.size, 0x42);
 }
 
+static void blocked_fn_gain_setter(void)
+{
+    set_call_gain(0, 30);
+}
+
+/* the gain of slot 0 is 100 when the test starts, the setter would make it 30 */
+static int check_gain_not_changed_yet(void)
+{
+    return audio_in_slot[0].play_gain_percent == 100;
+}
+
+static void t_mutex_gain_setter_waits_for_the_mutex(void)
+{
+    TEST_BEGIN("t_mutex_gain_setter_waits_for_the_mutex");
+    av_reset();
+
+    NOTE("while we own the mutex, the gain must not change yet");
+    TEST_ASSERT(call_waits_for_the_mutex_and_check(blocked_fn_gain_setter, check_gain_not_changed_yet));
+
+    NOTE("and the new gain is stored once the mutex is free");
+    TEST_EQUAL_LONG(30, audio_in_slot[0].play_gain_percent);
+    TEST_EQUAL_LONG(100, audio_in_slot[1].play_gain_percent);
+    TEST_END();
+}
+
 static void t_mutex_slot_for_friend_waits_for_the_mutex(void)
 {
     TEST_BEGIN("t_mutex_slot_for_friend_waits_for_the_mutex");
@@ -4927,6 +4952,7 @@ void run_av_call_slots_tests(void)
     t_mutex_call_cb_waits_for_the_mutex();
     t_mutex_call_cb_calls_java_outside_the_mutex();
     t_mutex_audio_buffer2_setter_waits_for_the_mutex();
+    t_mutex_gain_setter_waits_for_the_mutex();
     t_threads_playback_buffer_pointer_and_size_stay_together();
     harness_suite_end();
 
