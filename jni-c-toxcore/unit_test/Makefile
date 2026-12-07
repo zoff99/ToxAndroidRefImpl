@@ -11,7 +11,7 @@
 PYTHON ?= python3
 CC ?= gcc
 
-CFLAGS := -std=c11 -Wall -Wextra -g
+CFLAGS := -std=c11 -Wall -Wextra -g -pthread
 
 EXTRA_CFLAGS ?=
 
@@ -21,7 +21,9 @@ REAL_SRC := ../jni-c-toxcore.c
 GROUPS := test_groups.txt
 
 # Read test groups from test_groups.txt.
-TESTS := $(shell awk '$$1 !~ /^#/ && NF >= 2 { print $$1 }' $(GROUPS) 2>/dev/null)
+# A group may be listed on several lines (their symbols are joined), so
+# long symbol lists stay readable. Every group name is only used once.
+TESTS := $(shell awk '$$1 !~ /^#/ && NF >= 2 && !seen[$$1]++ { print $$1 }' $(GROUPS) 2>/dev/null)
 
 FUNC_SRCS := $(addprefix function_,$(addsuffix .c,$(TESTS)))
 TEST_SRCS := $(addprefix test_,$(addsuffix .c,$(TESTS)))
@@ -44,7 +46,10 @@ all: $(UNIT_BIN)
 # Generate SYMBOL_<name> variables from test_groups.txt.
 # -----------------------------------------------------------
 symbols.mk: $(GROUPS)
-> awk '$$1 !~ /^#/ && NF >= 2 { printf "SYMBOL_%s := %s\n", $$1, $$2 }' $(GROUPS) > $@
+> awk '$$1 !~ /^#/ && NF >= 2 { \
+>     if (!($$1 in sym)) { order[++n] = $$1; sym[$$1] = "" } \
+>     for (i = 2; i <= NF; i++) { sym[$$1] = sym[$$1] (sym[$$1] == "" ? "" : " ") $$i } \
+> } END { for (i = 1; i <= n; i++) printf "SYMBOL_%s := %s\n", order[i], sym[order[i]] }' $(GROUPS) > $@
 
 extract: $(FUNC_SRCS)
 
@@ -53,7 +58,7 @@ extract: $(FUNC_SRCS)
 # -----------------------------------------------------------
 define extract_rule
 function_$(1).c: $(REAL_SRC) extract_function.py symbols.mk
-> $(PYTHON) extract_function.py $(REAL_SRC) '$(SYMBOL_$(1))' > $$@.tmp
+> $(PYTHON) extract_function.py $(REAL_SRC) $(SYMBOL_$(1)) > $$@.tmp
 > mv $$@.tmp $$@
 endef
 
@@ -85,6 +90,13 @@ failures: $(UNIT_BIN)
 asan:
 > $(MAKE) clean
 > $(MAKE) EXTRA_CFLAGS="$(ASAN_FLAGS)" test
+
+# ThreadSanitizer, for the multithreaded av_call_slots stress tests.
+TSAN_FLAGS := -fsanitize=thread -fno-omit-frame-pointer -O1
+# tsan.supp lists the races that are known (see the comments in that file).
+tsan:
+> $(MAKE) clean
+> TSAN_OPTIONS="suppressions=$(CURDIR)/tsan.supp" $(MAKE) EXTRA_CFLAGS="$(TSAN_FLAGS)" test
 
 asan-build:
 > $(MAKE) clean

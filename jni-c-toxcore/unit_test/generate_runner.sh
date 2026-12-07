@@ -11,7 +11,7 @@ cat <<HDR
 HDR
 
 awk '
-    $1 !~ /^#/ && NF >= 2 {
+    $1 !~ /^#/ && NF >= 2 && !seen[$1]++ {
         printf "void run_%s_tests(void);\n", $1
     }
 ' "$GROUPS"
@@ -29,7 +29,7 @@ int main(void) {
 MAIN
 
 awk '
-    $1 !~ /^#/ && NF >= 2 {
+    $1 !~ /^#/ && NF >= 2 && !seen[$1]++ {
         printf "    run_%s_tests();\n", $1
     }
 ' "$GROUPS"

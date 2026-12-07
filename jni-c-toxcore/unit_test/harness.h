@@ -17,6 +17,7 @@
 #include <time.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <pthread.h>
 
 /*
     Include the real tox.h and toxutil.h for enums, constants, and types.
@@ -72,6 +73,42 @@ struct JNINativeInterface_ {
     
     /* JNI function for android_tox_callback_friend_message_cb */
     void (*CallStaticVoidMethod)(JNIEnv* env, jclass clazz, jmethodID methodID, ...);
+
+    /* Additional JNI functions used by the two-call AV code (av_call_slots) */
+    jobject (*NewGlobalRef)(JNIEnv* env, jobject obj);
+    void (*DeleteGlobalRef)(JNIEnv* env, jobject globalRef);
+    void (*ExceptionDescribe)(JNIEnv* env);
+};
+
+/* =========================================================
+ * Minimal JavaVM replacement (jni_getenv / AttachJava)
+ * ========================================================= */
+
+#define JNI_OK 0
+#define JNI_ERR (-1)
+#define JNI_EDETACHED (-2)
+#define JNI_EVERSION (-3)
+#define JNI_VERSION_1_6 0x00010006
+
+typedef struct {
+    jint version;
+    char* name;
+    jobject group;
+} JavaVMAttachArgs;
+
+struct JNIInvokeInterface_;
+typedef struct JNIInvokeInterface_* JavaVM;
+
+/* The real code passes (void **) with JAVA_LINUX and (JNIEnv **) without. */
+#ifdef JAVA_LINUX
+typedef void** jni_attach_env_arg_t;
+#else
+typedef JNIEnv** jni_attach_env_arg_t;
+#endif
+
+struct JNIInvokeInterface_ {
+    jint (*GetEnv)(JavaVM* vm, void** penv, jint version);
+    jint (*AttachCurrentThread)(JavaVM* vm, jni_attach_env_arg_t penv, void* args);
 };
 
 /* =========================================================

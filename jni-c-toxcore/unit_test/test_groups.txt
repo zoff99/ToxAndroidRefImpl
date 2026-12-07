@@ -24,3 +24,61 @@ file_seek Java_com_zoffcc_applications_trifa_MainActivity_tox_1file_1seek
 file_get_file_id Java_com_zoffcc_applications_trifa_MainActivity_tox_1file_1get_1file_1id
 c_safe_string_from_java c_safe_string_from_java
 android_tox_callback_friend_message android_tox_callback_friend_message_cb
+
+# ---------------------------------------------------------------------------
+# av_call_slots: stress tests for the two simultaneous calls code (call slot
+# table, per slot video buffers, per slot audio pipes, audio mixing, JNI env
+# and exception handling in the AV callbacks).
+#
+# All of it shares file level state (slot table, pipes, mutexes), so it is ONE
+# group in ONE translation unit: "@whitebox" makes the generated
+# function_av_call_slots.c get #included by test_av_call_slots.c, which gives
+# the tests access to the static helpers and the static state.
+#
+# Token syntax (see extract_function.py):
+#   NAME  function    NAME=ALIAS  function renamed    define:NAME  #define
+#   var:NAME  one line global     region:A..B  file level state from A to end of function B
+# ---------------------------------------------------------------------------
+av_call_slots @whitebox
+av_call_slots define:min define:PROCESS_GROUP_INCOMING_AUDIO_EVERY_MS define:GROUPAUDIO_PCM_BUFFER_SIZE_SAMPLES
+av_call_slots var:cachedJVM
+av_call_slots var:video_buffer_1 var:video_buffer_1_u var:video_buffer_1_v var:video_buffer_1_size
+av_call_slots var:video_buffer_1_width var:video_buffer_1_height
+av_call_slots var:video_buffer_1_y_size var:video_buffer_1_u_size var:video_buffer_1_v_size
+av_call_slots var:audio_buffer_pcm_2 var:audio_buffer_pcm_2_size
+av_call_slots var:audio_play_volume_percent_c var:volumeMultiplier
+av_call_slots var:global_group_audio_acitve_num var:global_videocall_audio_acitve_num
+av_call_slots var:global_videocall_audio_sample_rate var:global_videocall_audio_channels
+av_call_slots var:global_group_audio_peerbuffers var:global_call_audio_last_pts
+av_call_slots var:global_group_audio_peerbuffers_buffer var:global_group_audio_peerbuffers_buffer_start_pos var:global_group_audio_peerbuffers_buffer_end_pos
+av_call_slots var:global___audio_group_ret_buf var:global___audio_group_temp_buf var:group_audio___mutex
+av_call_slots var:android_toxav_callback_call_cb_method var:android_toxav_callback_video_receive_frame_cb_method
+av_call_slots var:android_toxav_callback_video_receive_frame_pts_cb_method var:android_toxav_callback_video_receive_frame_h264_cb_method
+av_call_slots var:android_toxav_callback_call_state_cb_method var:android_toxav_callback_bit_rate_status_cb_method
+av_call_slots var:android_toxav_callback_audio_receive_frame_cb_method var:android_toxav_callback_audio_receive_frame_pts_cb_method
+av_call_slots var:android_toxav_callback_call_comm_cb_method
+av_call_slots region:JNI_MAX_CALLS..slot_for_friend
+av_call_slots Pipe_updateIndex Pipe_getUsed Pipe_getFree Pipe_reset Pipe_read Pipe_write
+av_call_slots change_audio_volume_pcm_null change_audio_volume_pcm
+av_call_slots videocall_pcm_gain_percent videocall_pcm_mix_add
+av_call_slots videocall_audio_pipe_ready videocall_audio_alloc_peer_buffer
+av_call_slots videocall_audio_clear_peer_buffer_slot videocall_audio_clear_peer_buffer videocall_audio_free_peer_buffer
+av_call_slots videocall_audio_get_samples_in_buffer_slot videocall_audio_get_samples_in_buffer
+av_call_slots videocall_audio_any_have_sample_count_in_buffer_count_slot videocall_audio_any_have_sample_count_in_buffer_count
+av_call_slots videocall_audio_add_buffer_slot videocall_audio_add_buffer
+av_call_slots videocall_audio_read_buffer_slot videocall_audio_read_buffer
+av_call_slots group_audio_get_samples_in_buffer
+av_call_slots process_incoming_videocall_audio_on_iterate
+av_call_slots jni_getenv=real_jni_getenv AttachJava jni_clear_pending_exception
+av_call_slots android_toxav_callback_call_state_cb android_toxav_callback_bit_rate_status_cb android_toxav_callback_call_comm_cb
+av_call_slots android_toxav_callback_audio_receive_frame_cb android_toxav_callback_audio_receive_frame_pts_cb
+av_call_slots android_toxav_callback_video_receive_frame_cb android_toxav_callback_video_receive_frame_pts_cb
+av_call_slots android_toxav_callback_video_receive_frame_h264_cb android_toxav_callback_call_cb
+av_call_slots copy_incoming_video_frame copy_incoming_video_frame_slot copy_incoming_h264_frame_slot
+av_call_slots toxav_video_receive_frame_cb_ toxav_video_receive_frame_pts_cb_ toxav_video_receive_frame_h264_cb_
+av_call_slots toxav_audio_receive_frame_cb_ toxav_audio_receive_frame_pts_cb_ toxav_call_cb_
+av_call_slots Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1slot
+av_call_slots Java_com_zoffcc_applications_trifa_MainActivity_set_1call_1audio_1play_1gain
+av_call_slots Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer_1slot
+av_call_slots Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer
+av_call_slots Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1audio_1buffer2
