@@ -234,6 +234,12 @@ long audio_buffer_pcm_2_size = 0;
 
 uint8_t global_av_call_active = 0;
 
+/* These two are defined further down in this file. They are declared here
+ * because the call audio mutex helpers (av_audio_mutex_lock() and friends)
+ * need them. */
+extern pthread_mutex_t group_audio___mutex;
+void dbg(int level, const char *fmt, ...);
+
 /* ---------------------------------------------------------------------
  * Two simultaneous calls: friend number -> call slot mapping.
  *
@@ -294,19 +300,85 @@ static audio_in_slot_t audio_in_slot[JNI_MAX_CALLS] =
     { 0, 48000, 1, -1, 100 }
 };
 
+/* ---------------------------------------------------------------------
+ * The call audio mutex (group_audio___mutex)
+ *
+ * It protects everything the AV threads and the Java threads share:
+ *   - call_slot_friend[] (which friend is in which call slot)
+ *   - audio_in_slot[]    (per call audio info, for example the gain)
+ *   - the audio pipes
+ *   - audio_buffer_pcm_2 and audio_buffer_pcm_2_size (the playback buffer)
+ *
+ * The mutex is RECURSIVE (see create_tox), so code that already owns it
+ * may call a function that locks it again.
+ *
+ * The two helpers below wrap pthread_mutex_lock() / pthread_mutex_unlock()
+ * and check the result. This is the C way of "try / catch": if locking
+ * fails, the caller gets 0 back and MUST NOT touch the shared data.
+ *
+ * How to use them:
+ *
+ *     if (av_audio_mutex_lock() == 0)
+ *     {
+ *         return;     // could not lock: do nothing, leave the data alone
+ *     }
+ *
+ *     ... read or write the shared data here ...
+ *
+ *     av_audio_mutex_unlock();
+ * --------------------------------------------------------------------- */
+
+/* returns 1 when we own the mutex now (call av_audio_mutex_unlock() later),
+ * returns 0 when locking failed */
+static int av_audio_mutex_lock(void)
+{
+    const int lock_result = pthread_mutex_lock(&group_audio___mutex);
+
+    if (lock_result != 0)
+    {
+        dbg(0, "av_audio_mutex_lock:ERROR pthread_mutex_lock failed res=%d", lock_result);
+        return 0;
+    }
+
+    return 1;
+}
+
+static void av_audio_mutex_unlock(void)
+{
+    const int unlock_result = pthread_mutex_unlock(&group_audio___mutex);
+
+    if (unlock_result != 0)
+    {
+        dbg(0, "av_audio_mutex_unlock:ERROR pthread_mutex_unlock failed res=%d", unlock_result);
+    }
+}
+
+/* Which call slot does this friend use?
+ * An unknown friend (or a failed lock) gives slot 0, which is the old
+ * single call behavior. The slot table is read under the mutex, because
+ * set_call_slot() can change it at any time from a Java thread. */
 static int slot_for_friend(uint32_t friend_number)
 {
+    int found_slot = 0;
     int i;
+
+    if (av_audio_mutex_lock() == 0)
+    {
+        return 0;
+    }
 
     for (i = 0; i < JNI_MAX_CALLS; i++)
     {
         if (call_slot_friend[i] == (int32_t)friend_number)
         {
-            return i;
+            found_slot = i;
+            break;
         }
     }
 
-    return 0;
+    av_audio_mutex_unlock();
+
+    return found_slot;
 }
 
 int audio_play_volume_percent_c = 10;
@@ -3228,32 +3300,48 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1audio_1buffer2(JNIEnv 
         jobject audio_buffer2)
 {
     TRACE_LOGGER();
-    JNIEnv *jnienv2;
-    jnienv2 = jni_getenv();
-    if (audio_buffer2 == NULL)
+
+    /* Step 1: find out what the new playback buffer is. This only asks
+     * Java, it does not change anything yet, so no mutex is needed. */
+    uint8_t *new_buffer = NULL;
+    long new_size = 0;
+
+    if (audio_buffer2 != NULL)
     {
-        audio_buffer_pcm_2 = NULL;
-        audio_buffer_pcm_2_size = 0;
+        JNIEnv *jnienv2 = jni_getenv();
+
+        if (jnienv2 != NULL)
+        {
+            void *address = (*jnienv2)->GetDirectBufferAddress(jnienv2, audio_buffer2);
+            const jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, audio_buffer2);
+
+            if ((address != NULL) && (capacity > 0))
+            {
+                new_buffer = (uint8_t *)address;
+                new_size = (long)capacity;
+            }
+        }
+    }
+
+    /* Step 2: switch to the new buffer. The pointer and the size are
+     * changed together while we own the mutex. Without it, another thread
+     * could see the NEW pointer with the OLD size and write past the end. */
+    if (av_audio_mutex_lock() == 0)
+    {
+        dbg(0, "set_JNI_audio_buffer2:ERROR could not lock the audio mutex, buffer not changed");
         return;
     }
 
-    audio_buffer_pcm_2 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, audio_buffer2);
-    jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, audio_buffer2);
+    audio_buffer_pcm_2 = new_buffer;
+    audio_buffer_pcm_2_size = new_size;
 
-    if ((audio_buffer_pcm_2 == NULL) || (capacity <= 0))
+    av_audio_mutex_unlock();
+
+    if (new_buffer != NULL)
     {
-        audio_buffer_pcm_2 = NULL;
-        audio_buffer_pcm_2_size = 0;
-        return;
+        dbg(9, "audio_buffer_2_=(call)%p audio_buffer2=%p size in bytes=%d", new_buffer, audio_buffer2,
+            (int)new_size);
     }
-
-    audio_buffer_pcm_2_size = (long)capacity;
-    dbg(9, "audio_buffer_2_=================================");
-    dbg(9, "audio_buffer_2_=================================");
-    dbg(9, "audio_buffer_2_=(call)%p audio_buffer2=%p size in bytes=%d", audio_buffer_pcm_2, audio_buffer2,
-        (int)audio_buffer_pcm_2_size);
-    dbg(9, "audio_buffer_2_=================================");
-    dbg(9, "audio_buffer_2_=================================");
 }
 
 // ----- get audio buffer from Java -----
@@ -3513,32 +3601,47 @@ void toxav_call_cb_(ToxAV *av, uint32_t friend_number, bool audio_enabled, bool 
 {
     /* A new incoming call must not wipe the audio of a call that is already
      * running. Only clear the shared playback buffer when no other call is
-     * active, and only clear the pipe of the slot this friend belongs to. */
-    int slot = slot_for_friend(friend_number);
+     * active, and only clear the pipe of the slot this friend belongs to.
+     *
+     * Everything that looks at (or changes) the slot table, the playback
+     * buffer or the pipes happens while we own the call audio mutex. */
     int other_call_active = 0;
     int i;
 
-    for (i = 0; i < JNI_MAX_CALLS; i++)
+    if (av_audio_mutex_lock() == 1)
     {
-        if ((call_slot_friend[i] >= 0) && (call_slot_friend[i] != (int32_t)friend_number))
+        /* the mutex is recursive, so slot_for_friend() can lock it again */
+        const int slot = slot_for_friend(friend_number);
+
+        for (i = 0; i < JNI_MAX_CALLS; i++)
         {
-            other_call_active = 1;
+            if ((call_slot_friend[i] >= 0) && (call_slot_friend[i] != (int32_t)friend_number))
+            {
+                other_call_active = 1;
+            }
         }
+
+        if (other_call_active == 0)
+        {
+            // clear jni incoming audio buffer
+            if ((audio_buffer_pcm_2 != NULL) && (audio_buffer_pcm_2_size > 0))
+            {
+                memset((void *)audio_buffer_pcm_2, 0, (size_t)audio_buffer_pcm_2_size);
+            }
+        }
+
+        videocall_audio_clear_peer_buffer_slot(slot);
+
+        av_audio_mutex_unlock();
+    }
+    else
+    {
+        /* Could not lock: we leave the shared data alone. Java is still told
+         * about the call below, so the call itself is not lost. */
+        dbg(0, "toxav_call_cb_:ERROR could not lock the audio mutex, audio buffers not cleared");
     }
 
-    if (other_call_active == 0)
-    {
-        // clear jni incoming audio buffer
-        if (audio_buffer_pcm_2 != NULL)
-        {
-            memset((void *)audio_buffer_pcm_2, 0,(size_t)audio_buffer_pcm_2_size);
-        }
-    }
-
-    pthread_mutex_lock(&group_audio___mutex);
-    videocall_audio_clear_peer_buffer_slot(slot);
-    pthread_mutex_unlock(&group_audio___mutex);
-
+    /* The Java callback is always called OUTSIDE the mutex. */
     android_toxav_callback_call_cb(friend_number, audio_enabled, video_enabled);
 }
 // ------------- AV ------------

@@ -4530,6 +4530,259 @@ static void t_threads_everything_at_once(void)
     TEST_END();
 }
 
+
+/* Java callback that checks "can another thread take the mutex right now?" */
+static int g_hook_lock_ok = 0;
+
+static void *th_try_lock_once(void *arg)
+{
+    (void)arg;
+
+    if (pthread_mutex_trylock(&group_audio___mutex) == 0)
+    {
+        g_hook_lock_ok = 1;
+        pthread_mutex_unlock(&group_audio___mutex);
+    }
+
+    return NULL;
+}
+
+static void hook_try_lock_from_other_thread(int mid)
+{
+    pthread_t thread;
+
+    if (mid == MID_CALL_CB)
+    {
+        pthread_create(&thread, NULL, th_try_lock_once, NULL);
+        pthread_join(thread, NULL);
+    }
+}
+
+/* =========================================================
+ * 9. the call audio mutex is really taken
+ *
+ * Idea of every test here: THIS thread owns the mutex, then another thread
+ * calls the function under test. If the function takes the mutex like it
+ * should, it has to WAIT until we unlock. If it does not take the mutex, it
+ * finishes right away - and the test fails.
+ * ========================================================= */
+
+typedef void (*blocked_call_fn_t)(void);
+
+static blocked_call_fn_t g_blocked_fn = NULL;
+static int g_blocked_done = 0;
+
+static void *th_blocked_caller(void *arg)
+{
+    (void)arg;
+    g_blocked_fn();
+    A_SET(g_blocked_done, 1);
+    return NULL;
+}
+
+/* optional extra check that runs WHILE this thread owns the mutex and the
+ * other thread is waiting. Returns 1 when everything is fine. */
+typedef int (*while_held_check_fn_t)(void);
+
+/* returns 1 when fn waited for the mutex (and the extra check, if any, was
+ * fine), 0 when it ran without it */
+static int call_waits_for_the_mutex_and_check(blocked_call_fn_t fn, while_held_check_fn_t check)
+{
+    pthread_t thread;
+    int waited = 0;
+    int check_ok = 1;
+
+    A_SET(g_blocked_done, 0);
+    g_blocked_fn = fn;
+
+    watchdog_arm(10);
+    pthread_mutex_lock(&group_audio___mutex);
+    pthread_create(&thread, NULL, th_blocked_caller, NULL);
+
+    /* give the other thread plenty of time to (wrongly) get through */
+    usleep(100 * 1000);
+    waited = (A_GET(g_blocked_done) == 0);
+
+    if (check != NULL)
+    {
+        check_ok = check();
+    }
+
+    pthread_mutex_unlock(&group_audio___mutex);
+    pthread_join(thread, NULL);
+    watchdog_disarm();
+
+    /* once we unlock, the call must finish */
+    return waited && check_ok && (A_GET(g_blocked_done) == 1);
+}
+
+static int call_waits_for_the_mutex(blocked_call_fn_t fn)
+{
+    return call_waits_for_the_mutex_and_check(fn, NULL);
+}
+
+static void blocked_fn_slot_for_friend(void)
+{
+    (void)slot_for_friend(10);
+}
+
+static void blocked_fn_call_cb(void)
+{
+    toxav_call_cb_(NULL, 10, true, true, NULL);
+}
+
+static void blocked_fn_video_cb(void)
+{
+    frame_t f = frame_solid(16, 16, 0x31);
+    toxav_video_receive_frame_cb_(NULL, 10, 16, 16, f.y, f.u, f.v, 16, 8, 8, NULL);
+    frame_free(&f);
+}
+
+static void blocked_fn_video_h264_cb(void)
+{
+    uint8_t nal[10] = { 0 };
+    toxav_video_receive_frame_h264_cb_(NULL, 10, nal, 10, NULL);
+}
+
+static void blocked_fn_audio_buffer2(void)
+{
+    SLOT_FUNC(set_1JNI_1audio_1buffer2)(jni_mock_env(), NULL, NULL);
+}
+
+/* the playback buffer is filled with 0x42 by the test, a clear would make it 0 */
+static int check_playback_buffer_untouched(void)
+{
+    return all_bytes_equal(g_play.data, g_play.size, 0x42);
+}
+
+static void t_mutex_slot_for_friend_waits_for_the_mutex(void)
+{
+    TEST_BEGIN("t_mutex_slot_for_friend_waits_for_the_mutex");
+    av_reset();
+    set_call_slot(10, 1);
+
+    TEST_ASSERT(call_waits_for_the_mutex(blocked_fn_slot_for_friend));
+    TEST_END();
+}
+
+static void t_mutex_video_callbacks_wait_for_the_mutex(void)
+{
+    TEST_BEGIN("t_mutex_video_callbacks_wait_for_the_mutex");
+    av_reset();
+    set_call_slot(10, 0);
+
+    NOTE("the video callbacks look up the slot table too");
+    TEST_ASSERT(call_waits_for_the_mutex(blocked_fn_video_cb));
+    TEST_ASSERT(call_waits_for_the_mutex(blocked_fn_video_h264_cb));
+    TEST_END();
+}
+
+static void t_mutex_call_cb_waits_for_the_mutex(void)
+{
+    TEST_BEGIN("t_mutex_call_cb_waits_for_the_mutex");
+    av_reset();
+    set_call_slot(10, 0);
+    play_buffer_new(2000);
+    memset(g_play.data, 0x42, g_play.size);
+
+    NOTE("while we own the mutex, toxav_call_cb_() must not touch the playback buffer yet");
+    TEST_ASSERT(call_waits_for_the_mutex_and_check(blocked_fn_call_cb, check_playback_buffer_untouched));
+
+    NOTE("and it still does its job: the playback buffer is cleared, Java is told");
+    TEST_ASSERT(all_bytes_equal(g_play.data, g_play.size, 0));
+    TEST_ASSERT(guarded_intact(&g_play));
+    TEST_ASSERT(t_mid_calls[MID_CALL_CB] >= 1);
+
+    play_buffer_free();
+    TEST_END();
+}
+
+static void t_mutex_call_cb_calls_java_outside_the_mutex(void)
+{
+    TEST_BEGIN("t_mutex_call_cb_calls_java_outside_the_mutex");
+    av_reset();
+    watchdog_arm(10);
+    set_call_slot(10, 0);
+
+    /* The mutex is recursive, so a callback that locks it again would not
+     * hang. To see whether Java is called OUTSIDE the mutex, another thread
+     * has to be able to take it while the Java callback runs. */
+    t_java_hook = hook_try_lock_from_other_thread;
+    g_hook_lock_ok = 0;
+    toxav_call_cb_(NULL, 10, true, true, NULL);
+    t_java_hook = NULL;
+    watchdog_disarm();
+
+    TEST_EQUAL_LONG(1, g_hook_lock_ok);
+    TEST_END();
+}
+
+static void t_mutex_audio_buffer2_setter_waits_for_the_mutex(void)
+{
+    TEST_BEGIN("t_mutex_audio_buffer2_setter_waits_for_the_mutex");
+    av_reset();
+
+    TEST_ASSERT(call_waits_for_the_mutex(blocked_fn_audio_buffer2));
+    TEST_END();
+}
+
+/* pointer and size of the playback buffer must always match */
+static void *th_buffer2_swapper(void *arg)
+{
+    worker_t *w = (worker_t *)arg;
+    long k;
+
+    for (k = 0; k < w->iterations; k++)
+    {
+        tbuf_t *b = tbuf_new((thr_rnd(&w->seed) & 1) ? 4096 : 64);
+        SLOT_FUNC(set_1JNI_1audio_1buffer2)(jni_mock_env(), NULL, (jobject)b);
+        tbuf_java_release(b);
+    }
+
+    return NULL;
+}
+
+static void *th_buffer2_reader(void *arg)
+{
+    worker_t *w = (worker_t *)arg;
+    long k;
+
+    for (k = 0; k < w->iterations; k++)
+    {
+        pthread_mutex_lock(&group_audio___mutex);
+
+        /* a pointer is only allowed together with a size, and the other way round */
+        if ((audio_buffer_pcm_2 == NULL) != (audio_buffer_pcm_2_size == 0))
+        {
+            w->errors++;
+        }
+
+        pthread_mutex_unlock(&group_audio___mutex);
+    }
+
+    return NULL;
+}
+
+static void t_threads_playback_buffer_pointer_and_size_stay_together(void)
+{
+    TEST_BEGIN("t_threads_playback_buffer_pointer_and_size_stay_together");
+    av_reset();
+
+    worker_t w[3] = { { 0, 20000, &g_stop, 0xD1, 0, 0 },
+                      { 1, 20000, &g_stop, 0xD2, 0, 0 },
+                      { 2, 60000, &g_stop, 0xD3, 0, 0 } };
+    worker_fn_t fns[3] = { th_buffer2_swapper, th_buffer2_swapper, th_buffer2_reader };
+
+    run_workers(fns, w, 3, 60);
+
+    TEST_EQUAL_LONG(0, w[2].errors);
+
+    audio_buffer_pcm_2 = NULL;
+    audio_buffer_pcm_2_size = 0;
+    TEST_EQUAL_LONG(0, tbufs_free_all(NULL, NULL));
+    TEST_END();
+}
+
 /* =========================================================
  * Suite
  * ========================================================= */
@@ -4666,6 +4919,15 @@ void run_av_call_slots_tests(void)
     harness_suite_begin("av_call_slots: recursive mutex");
     t_mutex_is_recursive_when_created_like_create_tox();
     t_mutex_java_callback_may_call_back_into_jni();
+    harness_suite_end();
+
+    harness_suite_begin("av_call_slots: call audio mutex is taken");
+    t_mutex_slot_for_friend_waits_for_the_mutex();
+    t_mutex_video_callbacks_wait_for_the_mutex();
+    t_mutex_call_cb_waits_for_the_mutex();
+    t_mutex_call_cb_calls_java_outside_the_mutex();
+    t_mutex_audio_buffer2_setter_waits_for_the_mutex();
+    t_threads_playback_buffer_pointer_and_size_stay_together();
     harness_suite_end();
 
     harness_suite_begin("av_call_slots: multithreaded stress");

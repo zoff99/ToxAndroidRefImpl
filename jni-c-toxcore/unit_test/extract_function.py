@@ -250,6 +250,10 @@ def extract_var(text, name):
     )
 
     for line in text.splitlines(True):
+        # "extern int foo;" only declares foo, we want the line that defines it
+        if line.startswith("extern "):
+            continue
+
         if pat.match(line.rstrip("\r\n")):
             return line if line.endswith("\n") else line + "\n"
 
