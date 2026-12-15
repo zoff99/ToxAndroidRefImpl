@@ -1717,6 +1717,25 @@ void init_tox_callbacks()
 #endif
    /* MID_PEERLIST */
 
+    /* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+    /*
+     * Register the five callbacks BEFORE any traffic can arrive.
+     * The user_data argument stays NULL: these bridges read the global
+     * method ids and do not need a context pointer of their own.
+     */
+    if ((ngcft_global != NULL) && (tox_jni_activated_ngcft))
+    {
+        ngcft_set_recv_request_cb(ngcft_global, ngcft_jni_recv_request_cb, NULL);
+        ngcft_set_recv_init_cb(ngcft_global, ngcft_jni_recv_init_cb, NULL);
+        ngcft_set_send_data_cb(ngcft_global, ngcft_jni_send_data_cb, NULL);
+        ngcft_set_recv_data_cb(ngcft_global, ngcft_jni_recv_data_cb, NULL);
+        ngcft_set_ended_cb(ngcft_global, ngcft_jni_ended_cb, NULL);
+        dbg(9, "NGCFT:callbacks registered");
+    }
+#endif
+    /* NGCFT */
+
 
 }
 
