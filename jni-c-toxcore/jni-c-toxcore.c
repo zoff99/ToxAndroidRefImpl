@@ -574,6 +574,32 @@ void group_mid_peer_list_changed_cb(const uint8_t chat_id[TOX_GROUP_CHAT_ID_SIZE
 #endif
 /* MID_PEERLIST */
 
+/* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+/*
+ * The five bridges between the file transfer engine and Java.
+ * They are named ngcft_jni_* because the plain ngcft_*_cb names are
+ * already taken by the callback typedefs in <tox/ngcft.h>.
+ */
+void ngcft_jni_recv_request_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                               uint32_t file_kind, const uint8_t *file_id, size_t file_id_size,
+                               void *user_data);
+bool ngcft_jni_recv_init_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                            uint32_t file_kind, const uint8_t *file_id, size_t file_id_size,
+                            uint8_t transfer_id, uint64_t file_size,
+                            void *user_data);
+void ngcft_jni_send_data_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                            uint8_t transfer_id, uint64_t offset, uint8_t *out_data, size_t data_size,
+                            void *user_data);
+void ngcft_jni_recv_data_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                            uint8_t transfer_id, uint64_t offset, const uint8_t *data, size_t data_size,
+                            void *user_data);
+void ngcft_jni_ended_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                        uint8_t transfer_id, NGCFT_End_Reason reason,
+                        void *user_data);
+#endif
+/* NGCFT */
+
 void group_peer_name_cb(Tox *tox, uint32_t group_number, uint32_t peer_id, const uint8_t *name,
                                     size_t length, void *user_data);
 void group_moderation_cb(Tox *tox, uint32_t group_number, uint32_t source_peer_id, uint32_t target_peer_id,
@@ -10702,6 +10728,377 @@ void group_mid_peer_list_changed_cb(const uint8_t chat_id[TOX_GROUP_CHAT_ID_SIZE
 }
 #endif
 /* MID_PEERLIST */
+
+/* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+/*
+ * Turn a binary file_id into a hex string for Java.
+ *
+ * out_hex must hold at least NGCFT_MAX_FILE_ID * 2 + 1 bytes.
+ * Returns false when the input does not fit, so the caller can skip the
+ * callback instead of sending a half written string to Java.
+ */
+static bool ngcft_jni_file_id_to_hex(const uint8_t *file_id, size_t file_id_size, char *out_hex)
+{
+    if (out_hex == NULL)
+    {
+        return false;
+    }
+
+    out_hex[0] = '\0';
+
+    if (file_id_size > NGCFT_MAX_FILE_ID)
+    {
+        dbg(0, "NGCFT:file_id too long:%d", (int)file_id_size);
+        return false;
+    }
+
+    if (file_id_size == 0)
+    {
+        return true;
+    }
+
+    if (file_id == NULL)
+    {
+        return false;
+    }
+
+    sodium_bin2hex(out_hex, (NGCFT_MAX_FILE_ID * 2) + 1, file_id, file_id_size);
+    return true;
+}
+
+/*
+ * The one byte "why" we send to the peer when a transfer is stopped
+ * because this side could not move a chunk. The value is app defined;
+ * the peer just passes it through to its own stop handling.
+ */
+#define NGCFT_JNI_STOP_REASON_LOCAL_ERROR 200
+
+/*
+ * A chunk could not be moved between Java and the transfer engine.
+ *
+ * The send_data and recv_data callbacks return void, and the engine
+ * treats "the callback returned" as "the chunk is done": it would send
+ * the zero filled buffer, or count a dropped chunk as delivered, and the
+ * transfer would still end with NGCFT_END_COMPLETED on a corrupt file.
+ * Stopping the transfer is the only honest answer. Calling ngcft_stop()
+ * from inside a callback is explicitly allowed by ngcft.h.
+ */
+static void ngcft_jni_abort_transfer(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                                     uint8_t transfer_id, const char *why)
+{
+    dbg(0, "NGCFT:stopping transfer:tf=%d why=%s", (int)transfer_id, why);
+
+    if (ngcft_global == NULL)
+    {
+        return;
+    }
+
+    ngcft_stop(ngcft_global, tox, group_number, peer_id, transfer_id,
+               NGCFT_JNI_STOP_REASON_LOCAL_ERROR);
+}
+
+/*
+ * A peer asks us to send them a file.
+ * Java usually answers by calling tox_ngcft_start() for that file.
+ */
+void ngcft_jni_recv_request_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                               uint32_t file_kind, const uint8_t *file_id, size_t file_id_size,
+                               void *user_data)
+{
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if (jnienv2 == NULL)
+    {
+        return;
+    }
+
+    if (android_tox_callback_ngcft_recv_request_cb_method == NULL)
+    {
+        return;
+    }
+
+    char file_id_hex[(NGCFT_MAX_FILE_ID * 2) + 1];
+    CLEAR(file_id_hex);
+
+    if (ngcft_jni_file_id_to_hex(file_id, file_id_size, file_id_hex) == false)
+    {
+        return;
+    }
+
+    jstring js1 = (*jnienv2)->NewStringUTF(jnienv2, file_id_hex);
+
+    if (js1 == NULL)
+    {
+        /* out of memory: clear the pending exception and give up */
+        jni_clear_pending_exception(jnienv2);
+        return;
+    }
+
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
+                                     android_tox_callback_ngcft_recv_request_cb_method,
+                                     (jlong)(unsigned long long)group_number,
+                                     (jlong)(unsigned long long)peer_id,
+                                     (jlong)(unsigned long long)file_kind,
+                                     js1);
+
+    /* if Java threw, log it and clear it: never leave an exception pending */
+    jni_clear_pending_exception(jnienv2);
+
+    (*jnienv2)->DeleteLocalRef(jnienv2, js1);
+}
+
+/*
+ * A peer offers us a file.
+ * Return true to accept it, false to deny it. When anything at all goes
+ * wrong (no JNI env, no Java method, out of memory, Java threw) the
+ * answer is false, because accepting a transfer we cannot report on
+ * would only waste traffic.
+ */
+bool ngcft_jni_recv_init_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                            uint32_t file_kind, const uint8_t *file_id, size_t file_id_size,
+                            uint8_t transfer_id, uint64_t file_size,
+                            void *user_data)
+{
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if (jnienv2 == NULL)
+    {
+        return false;
+    }
+
+    if (android_tox_callback_ngcft_recv_init_cb_method == NULL)
+    {
+        return false;
+    }
+
+    char file_id_hex[(NGCFT_MAX_FILE_ID * 2) + 1];
+    CLEAR(file_id_hex);
+
+    if (ngcft_jni_file_id_to_hex(file_id, file_id_size, file_id_hex) == false)
+    {
+        return false;
+    }
+
+    jstring js1 = (*jnienv2)->NewStringUTF(jnienv2, file_id_hex);
+
+    if (js1 == NULL)
+    {
+        jni_clear_pending_exception(jnienv2);
+        return false;
+    }
+
+    jboolean accepted = (*jnienv2)->CallStaticBooleanMethod(jnienv2, MainActivity,
+                                     android_tox_callback_ngcft_recv_init_cb_method,
+                                     (jlong)(unsigned long long)group_number,
+                                     (jlong)(unsigned long long)peer_id,
+                                     (jlong)(unsigned long long)file_kind,
+                                     js1,
+                                     (jint)transfer_id,
+                                     (jlong)(unsigned long long)file_size);
+
+    /* a thrown exception makes the return value meaningless: deny then */
+    if ((*jnienv2)->ExceptionCheck(jnienv2) == JNI_TRUE)
+    {
+        jni_clear_pending_exception(jnienv2);
+        (*jnienv2)->DeleteLocalRef(jnienv2, js1);
+        return false;
+    }
+
+    (*jnienv2)->DeleteLocalRef(jnienv2, js1);
+
+    if (accepted == JNI_TRUE)
+    {
+        return true;
+    }
+
+    return false;
+}
+
+/*
+ * The engine asks Java for the next chunk of a file we are sending.
+ *
+ * out_data must be filled with exactly data_size bytes. It is zeroed
+ * first, so a short or failed answer sends zeros instead of leaking
+ * whatever happened to be in that buffer.
+ */
+void ngcft_jni_send_data_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                            uint8_t transfer_id, uint64_t offset, uint8_t *out_data, size_t data_size,
+                            void *user_data)
+{
+    if ((out_data == NULL) || (data_size == 0))
+    {
+        return;
+    }
+
+    memset(out_data, 0, data_size);
+
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if (jnienv2 == NULL)
+    {
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "no jni env");
+        return;
+    }
+
+    if (android_tox_callback_ngcft_send_data_cb_method == NULL)
+    {
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "no java method");
+        return;
+    }
+
+    jbyteArray data2 = (jbyteArray)(*jnienv2)->CallStaticObjectMethod(jnienv2, MainActivity,
+                                     android_tox_callback_ngcft_send_data_cb_method,
+                                     (jlong)(unsigned long long)group_number,
+                                     (jlong)(unsigned long long)peer_id,
+                                     (jint)transfer_id,
+                                     (jlong)(unsigned long long)offset,
+                                     (jint)data_size);
+
+    if ((*jnienv2)->ExceptionCheck(jnienv2) == JNI_TRUE)
+    {
+        jni_clear_pending_exception(jnienv2);
+
+        if (data2 != NULL)
+        {
+            (*jnienv2)->DeleteLocalRef(jnienv2, data2);
+        }
+
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "java threw");
+        return;
+    }
+
+    if (data2 == NULL)
+    {
+        /* Java could not read the file: stop instead of sending zeros */
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "java gave no data");
+        return;
+    }
+
+    const jsize have = (*jnienv2)->GetArrayLength(jnienv2, data2);
+    const jsize want = (jsize)data_size;
+
+    /*
+     * A short answer cannot be patched up: the engine always sends the
+     * full chunk, so the missing bytes would travel as zeros and corrupt
+     * the file. Stop the transfer instead.
+     */
+    if (have < want)
+    {
+        dbg(0, "NGCFT:send_data_cb:java gave %d of %d bytes", (int)have, (int)want);
+        (*jnienv2)->DeleteLocalRef(jnienv2, data2);
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "short read");
+        return;
+    }
+
+    /* copy exactly what the engine asked for, never more */
+    (*jnienv2)->GetByteArrayRegion(jnienv2, data2, 0, want, (jbyte *)out_data);
+
+    if ((*jnienv2)->ExceptionCheck(jnienv2) == JNI_TRUE)
+    {
+        jni_clear_pending_exception(jnienv2);
+        (*jnienv2)->DeleteLocalRef(jnienv2, data2);
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "copy failed");
+        return;
+    }
+
+    (*jnienv2)->DeleteLocalRef(jnienv2, data2);
+}
+
+/*
+ * The engine hands Java the next chunk of a file we are receiving.
+ * The bytes arrive in order, reassembled and without duplicates.
+ */
+void ngcft_jni_recv_data_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                            uint8_t transfer_id, uint64_t offset, const uint8_t *data, size_t data_size,
+                            void *user_data)
+{
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if (jnienv2 == NULL)
+    {
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "no jni env");
+        return;
+    }
+
+    if (android_tox_callback_ngcft_recv_data_cb_method == NULL)
+    {
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "no java method");
+        return;
+    }
+
+    /* nothing was handed over, so nothing can be lost */
+    if ((data == NULL) || (data_size == 0))
+    {
+        return;
+    }
+
+    jbyteArray data2 = (*jnienv2)->NewByteArray(jnienv2, (jsize)data_size);
+
+    if (data2 == NULL)
+    {
+        /* out of memory: these bytes are gone, so do not pretend the
+         * file arrived in one piece. Stop the transfer. */
+        jni_clear_pending_exception(jnienv2);
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "no byte array");
+        return;
+    }
+
+    (*jnienv2)->SetByteArrayRegion(jnienv2, data2, 0, (jsize)data_size, (const jbyte *)data);
+
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
+                                     android_tox_callback_ngcft_recv_data_cb_method,
+                                     (jlong)(unsigned long long)group_number,
+                                     (jlong)(unsigned long long)peer_id,
+                                     (jint)transfer_id,
+                                     (jlong)(unsigned long long)offset,
+                                     data2);
+
+    /* if Java threw, it probably did not store the chunk: stop */
+    if ((*jnienv2)->ExceptionCheck(jnienv2) == JNI_TRUE)
+    {
+        jni_clear_pending_exception(jnienv2);
+        (*jnienv2)->DeleteLocalRef(jnienv2, data2);
+        ngcft_jni_abort_transfer(tox, group_number, peer_id, transfer_id, "java threw");
+        return;
+    }
+
+    (*jnienv2)->DeleteLocalRef(jnienv2, data2);
+}
+
+/*
+ * A transfer ended, in either direction and for any reason.
+ * reason is one of the NGCFT_End_Reason values from <tox/ngcft.h>:
+ * 0 COMPLETED, 1 STOPPED_LOCAL, 2 STOPPED_REMOTE, 3 TIMEOUT,
+ * 4 DENIED, 5 PEER_LOST. After this the transfer_id is free again.
+ */
+void ngcft_jni_ended_cb(Tox *tox, uint32_t group_number, uint32_t peer_id,
+                        uint8_t transfer_id, NGCFT_End_Reason reason,
+                        void *user_data)
+{
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if (jnienv2 == NULL)
+    {
+        return;
+    }
+
+    if (android_tox_callback_ngcft_ended_cb_method == NULL)
+    {
+        return;
+    }
+
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
+                                     android_tox_callback_ngcft_ended_cb_method,
+                                     (jlong)(unsigned long long)group_number,
+                                     (jlong)(unsigned long long)peer_id,
+                                     (jint)transfer_id,
+                                     (jint)reason);
+
+    jni_clear_pending_exception(jnienv2);
+}
+#endif
+/* NGCFT */
 
 
 
