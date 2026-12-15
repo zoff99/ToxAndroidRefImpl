@@ -54,6 +54,13 @@ static bool tox_jni_activated_ngcmid = false;
 // #define NGCMID_DEBUG
 /* MID_PEERLIST */
 
+/* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+#include <tox/ngcft.h>
+static bool tox_jni_activated_ngcft = false;
+#endif
+/* NGCFT */
+
 #include <sodium/utils.h>
 
 #include <pthread.h>
@@ -187,6 +194,12 @@ bool global_toxav_valid = false;
 MidState *mid_peerlist_global = NULL; /* persistent group roster middleware state */
 #endif
 /* MID_PEERLIST */
+
+/* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+NGCFT *ngcft_global = NULL; /* NGC group file transfer context */
+#endif
+/* NGCFT */
 
 
 CallControl mytox_CC;
