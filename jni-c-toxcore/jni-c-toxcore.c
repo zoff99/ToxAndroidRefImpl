@@ -461,6 +461,17 @@ jmethodID android_tox_callback_group_custom_private_packet_cb_method = NULL;
 jmethodID android_tox_callback_group_mid_peer_list_changed_cb_method = NULL;
 #endif
 /* MID_PEERLIST */
+
+/* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+/* The five Java methods the file transfer engine reports into. */
+jmethodID android_tox_callback_ngcft_recv_request_cb_method = NULL;
+jmethodID android_tox_callback_ngcft_recv_init_cb_method = NULL;
+jmethodID android_tox_callback_ngcft_send_data_cb_method = NULL;
+jmethodID android_tox_callback_ngcft_recv_data_cb_method = NULL;
+jmethodID android_tox_callback_ngcft_ended_cb_method = NULL;
+#endif
+/* NGCFT */
 // -------- _AV-callbacks_ -----
 jmethodID android_toxav_callback_call_cb_method = NULL;
 jmethodID android_toxav_callback_video_receive_frame_cb_method = NULL;
@@ -4021,6 +4032,77 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
     }
     /* MID_PEERLIST */
 #endif
+
+    /* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+    /*
+     * Look up the five Java methods the file transfer engine reports into.
+     *
+     * GetStaticMethodID() throws NoSuchMethodError when a method is
+     * missing, so every lookup is followed by a check and a call to
+     * jni_clear_pending_exception(). That is the "catch" part: a missing
+     * Java method leaves a log line and a NULL method id instead of
+     * killing the tox thread on the next JNI call.
+     *
+     * Java side (all static, in MainActivity):
+     *   void    android_tox_callback_ngcft_recv_request_cb(long g, long p,
+     *               long file_kind, String file_id_hex)
+     *   boolean android_tox_callback_ngcft_recv_init_cb(long g, long p,
+     *               long file_kind, String file_id_hex, int transfer_id,
+     *               long file_size)
+     *   byte[]  android_tox_callback_ngcft_send_data_cb(long g, long p,
+     *               int transfer_id, long offset, int data_size)
+     *   void    android_tox_callback_ngcft_recv_data_cb(long g, long p,
+     *               int transfer_id, long offset, byte[] data)
+     *   void    android_tox_callback_ngcft_ended_cb(long g, long p,
+     *               int transfer_id, int reason)
+     */
+    android_tox_callback_ngcft_recv_request_cb_method =
+        (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_ngcft_recv_request_cb", "(JJJLjava/lang/String;)V");
+    if (android_tox_callback_ngcft_recv_request_cb_method == NULL)
+    {
+        dbg(0, "NGCFT:cannot find android_tox_callback_ngcft_recv_request_cb");
+        jni_clear_pending_exception(env);
+    }
+
+    android_tox_callback_ngcft_recv_init_cb_method =
+        (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_ngcft_recv_init_cb", "(JJJLjava/lang/String;IJ)Z");
+    if (android_tox_callback_ngcft_recv_init_cb_method == NULL)
+    {
+        dbg(0, "NGCFT:cannot find android_tox_callback_ngcft_recv_init_cb");
+        jni_clear_pending_exception(env);
+    }
+
+    android_tox_callback_ngcft_send_data_cb_method =
+        (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_ngcft_send_data_cb", "(JJIJI)[B");
+    if (android_tox_callback_ngcft_send_data_cb_method == NULL)
+    {
+        dbg(0, "NGCFT:cannot find android_tox_callback_ngcft_send_data_cb");
+        jni_clear_pending_exception(env);
+    }
+
+    android_tox_callback_ngcft_recv_data_cb_method =
+        (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_ngcft_recv_data_cb", "(JJIJ[B)V");
+    if (android_tox_callback_ngcft_recv_data_cb_method == NULL)
+    {
+        dbg(0, "NGCFT:cannot find android_tox_callback_ngcft_recv_data_cb");
+        jni_clear_pending_exception(env);
+    }
+
+    android_tox_callback_ngcft_ended_cb_method =
+        (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_ngcft_ended_cb", "(JJII)V");
+    if (android_tox_callback_ngcft_ended_cb_method == NULL)
+    {
+        dbg(0, "NGCFT:cannot find android_tox_callback_ngcft_ended_cb");
+        jni_clear_pending_exception(env);
+    }
+#endif
+    /* NGCFT */
 
     dbg(9, "linking callbacks ... READY");
     // -------- _callbacks_ --------
