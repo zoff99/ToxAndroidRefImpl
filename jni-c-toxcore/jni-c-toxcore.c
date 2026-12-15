@@ -4584,6 +4584,25 @@ void Java_com_zoffcc_applications_trifa_MainActivity_tox_1iterate__real(JNIEnv *
 {
     tox_iterate(tox_global, NULL);
 
+    /*
+     * NGCFT
+     *
+     * This block sits BEFORE the MID_PEERLIST block on purpose: that
+     * block returns early when the roster middleware is not in use, and
+     * the file transfers must keep ticking either way.
+     *
+     * ngcft_iterate() drives retries, retransmits and timeouts, and it
+     * pulls new chunks from the send_data callback. It measures elapsed
+     * time itself, so it only needs to be called regularly.
+     */
+#ifdef TOX_HAVE_NGCFT
+    if ((ngcft_global != NULL) && (tox_jni_activated_ngcft))
+    {
+        ngcft_iterate(ngcft_global, tox_global);
+    }
+#endif
+    /* NGCFT */
+
     /* MID_PEERLIST */
 #ifdef TOX_HAVE_NGCMID
     if (mid_peerlist_global == NULL)
