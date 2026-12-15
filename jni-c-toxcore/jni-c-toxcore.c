@@ -10569,6 +10569,26 @@ void group_custom_private_packet_cb(Tox *tox, uint32_t group_number, uint32_t pe
                         size_t length, void *user_data)
 {
     android_tox_callback_group_custom_private_packet_cb(group_number, peer_id, data, length);
+
+    /*
+     * NGCFT
+     *
+     * Hand every custom private packet to the file transfer engine too.
+     * ngcft only acts on its own packet ids (0x88 .. 0x8E) and ignores
+     * everything else, so Java keeps seeing all packets exactly as before.
+     *
+     * NOTE: the last argument of ngcft_feed() is the NGCFT context, not
+     * the user_data of tox_iterate(). This app passes NULL to
+     * tox_iterate(), so the global context is handed over directly
+     * ("wiring B" in README_ngcft.md).
+     */
+#ifdef TOX_HAVE_NGCFT
+    if ((ngcft_global != NULL) && (tox_jni_activated_ngcft))
+    {
+        ngcft_feed(tox, group_number, peer_id, data, length, ngcft_global);
+    }
+#endif
+    /* NGCFT */
 }
 
 /* MID_PEERLIST */
