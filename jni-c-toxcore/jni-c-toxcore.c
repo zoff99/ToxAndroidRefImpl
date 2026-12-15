@@ -1232,6 +1232,34 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
     free(mid_save_filename);
     mid_save_filename = NULL;
 
+    /* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+    if (tox != NULL)
+    {
+        /*
+         * A leftover context from an earlier tox instance must go first,
+         * otherwise its transfers would point at a dead Tox pointer.
+         * This cleanup runs even while the module is switched off, so
+         * switching it off can never strand an old context.
+         */
+        if (ngcft_global != NULL)
+        {
+            NGCFT *ngcft_old = ngcft_global;
+            ngcft_global = NULL;
+            ngcft_kill(ngcft_old);
+        }
+
+        if (tox_jni_activated_ngcft)
+        {
+            /* NULL = the defaults from ngcft.h: 10s INIT retry, 30s give
+             * up, 32 chunks in flight. NULL only on bad input or OOM. */
+            ngcft_global = ngcft_new(NULL);
+            dbg(9, "NGCFT:ngcft_global created in create_tox=%p", (void *)ngcft_global);
+        }
+    }
+#endif
+    /* NGCFT */
+
     return tox;
 }
 
@@ -4792,6 +4820,29 @@ void Java_com_zoffcc_applications_trifa_MainActivity_tox_1kill__real(JNIEnv *env
     tox_av_ngc_vcoders_global = NULL;
     toxav_ngc_audio_kill(tox_av_ngc_acoders_global);
     tox_av_ngc_acoders_global = NULL;
+
+    /* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+    /*
+     * Kill the transfer context BEFORE toxav_kill()/tox_kill() below,
+     * because ngcft callbacks still use the Tox pointer. ngcft_kill()
+     * waits until all in-flight calls and callbacks have finished, so
+     * after it returns no ngcft code can touch tox any more.
+     */
+    dbg(9, "NGCFT:killing ngcft_global=%p", (void *)ngcft_global);
+
+    /*
+     * Clear the global BEFORE freeing the context, the same way the tox
+     * and toxav pointers are handled a few lines below. ngcft.h warns
+     * that the pointer is dangling once ngcft_kill() returns, so another
+     * thread must find NULL there rather than freed memory. Passing NULL
+     * to ngcft_iterate(), ngcft_feed() or ngcft_stop() does nothing.
+     */
+    NGCFT *ngcft_old = ngcft_global;
+    ngcft_global = NULL;
+    ngcft_kill(ngcft_old);
+#endif
+    /* NGCFT */
 
     /* MID_PEERLIST */
 #ifdef TOX_HAVE_NGCMID
