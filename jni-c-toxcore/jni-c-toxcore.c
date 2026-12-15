@@ -9831,6 +9831,221 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1send_1custom_1privat
 #endif
 }
 
+/* NGCFT */
+#ifdef TOX_HAVE_NGCFT
+/*
+ * Turn the hex file_id string from Java back into bytes.
+ *
+ * out_file_id must hold NGCFT_MAX_FILE_ID bytes. On success the number
+ * of bytes written is stored in out_file_id_size and true is returned.
+ * Anything unusable (NULL, odd length, not hex, too long) gives false,
+ * so the caller can return an error instead of sending junk.
+ */
+static bool ngcft_jni_hex_to_file_id(JNIEnv *env, jstring file_id_hex,
+                                     uint8_t *out_file_id, size_t *out_file_id_size)
+{
+    if ((env == NULL) || (out_file_id == NULL) || (out_file_id_size == NULL))
+    {
+        return false;
+    }
+
+    *out_file_id_size = 0;
+
+    if (file_id_hex == NULL)
+    {
+        return false;
+    }
+
+    const char *hex_str = (*env)->GetStringUTFChars(env, file_id_hex, NULL);
+
+    if (hex_str == NULL)
+    {
+        jni_clear_pending_exception(env);
+        return false;
+    }
+
+    bool result = false;
+    const size_t hex_len = strlen(hex_str);
+
+    /* two hex characters make one byte, so an odd length cannot be right */
+    if ((hex_len % 2) != 0)
+    {
+        dbg(0, "NGCFT:file_id hex length is odd:%d", (int)hex_len);
+    }
+    else if ((hex_len / 2) > NGCFT_MAX_FILE_ID)
+    {
+        dbg(0, "NGCFT:file_id hex too long:%d", (int)hex_len);
+    }
+    else
+    {
+        size_t bin_len = 0;
+
+        if (sodium_hex2bin(out_file_id, NGCFT_MAX_FILE_ID,
+                           hex_str, hex_len,
+                           NULL, &bin_len, NULL) == 0)
+        {
+            *out_file_id_size = bin_len;
+            result = true;
+        }
+        else
+        {
+            dbg(0, "NGCFT:file_id is not valid hex");
+        }
+    }
+
+    (*env)->ReleaseStringUTFChars(env, file_id_hex, hex_str);
+    return result;
+}
+
+/*
+ * Ask a peer to send us a file. The peer gets recv_request_cb.
+ *
+ * Returns 1 on success, or a negative number on error:
+ *   -99 tox or the ngcft module is not ready
+ *   -98 the file_id string could not be used
+ *    -1 ngcft refused the call (peer offline or unknown)
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1ngcft_1request(JNIEnv *env, jobject thiz,
+        jlong group_number, jlong peer_id, jlong file_kind, jstring file_id_hex)
+{
+    TRACE_LOGGER();
+
+    if ((tox_global == NULL) || (ngcft_global == NULL) || (tox_jni_activated_ngcft == false))
+    {
+        return (jint)-99;
+    }
+
+    uint8_t file_id[NGCFT_MAX_FILE_ID];
+    CLEAR(file_id);
+    size_t file_id_size = 0;
+
+    if (ngcft_jni_hex_to_file_id(env, file_id_hex, file_id, &file_id_size) == false)
+    {
+        return (jint)-98;
+    }
+
+    bool res = ngcft_request(ngcft_global, tox_global,
+                             (uint32_t)group_number, (uint32_t)peer_id,
+                             (uint32_t)file_kind, file_id, file_id_size);
+
+    if (res == false)
+    {
+        return (jint)-1;
+    }
+
+    return (jint)1;
+}
+
+/*
+ * Offer a file to a peer. The peer gets recv_init_cb and the data starts
+ * flowing once they accept it.
+ *
+ * Returns the new transfer id (0 .. 255) on success, or a negative
+ * number on error:
+ *   -99 tox or the ngcft module is not ready
+ *   -98 the file_id string could not be used
+ *   -97 file_size is 0 or larger than NGCFT_MAX_FILE_SIZE
+ *    -1 ngcft refused the call (peer offline, or no free transfer slot)
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1ngcft_1start(JNIEnv *env, jobject thiz,
+        jlong group_number, jlong peer_id, jlong file_kind, jstring file_id_hex, jlong file_size)
+{
+    TRACE_LOGGER();
+
+    if ((tox_global == NULL) || (ngcft_global == NULL) || (tox_jni_activated_ngcft == false))
+    {
+        return (jint)-99;
+    }
+
+    /* a negative jlong would wrap into a huge uint64_t, so check first */
+    if (file_size <= 0)
+    {
+        return (jint)-97;
+    }
+
+    if ((uint64_t)file_size > NGCFT_MAX_FILE_SIZE)
+    {
+        dbg(0, "NGCFT:start:file too big:%lld", (long long)file_size);
+        return (jint)-97;
+    }
+
+    uint8_t file_id[NGCFT_MAX_FILE_ID];
+    CLEAR(file_id);
+    size_t file_id_size = 0;
+
+    if (ngcft_jni_hex_to_file_id(env, file_id_hex, file_id, &file_id_size) == false)
+    {
+        return (jint)-98;
+    }
+
+    uint8_t transfer_id = 0;
+    bool res = ngcft_start(ngcft_global, tox_global,
+                           (uint32_t)group_number, (uint32_t)peer_id,
+                           (uint32_t)file_kind, file_id, file_id_size,
+                           (uint64_t)file_size, &transfer_id);
+
+    if (res == false)
+    {
+        return (jint)-1;
+    }
+
+    return (jint)transfer_id;
+}
+
+/*
+ * Stop a transfer in either direction and tell the peer why.
+ * reason is one app defined byte that the peer sees in its STOP handling.
+ * Our own ended_cb fires with NGCFT_END_STOPPED_LOCAL (value 1).
+ *
+ * Returns 1 on success, or a negative number on error:
+ *   -99 tox or the ngcft module is not ready
+ *   -98 transfer_id or reason does not fit in one byte
+ *    -1 ngcft refused the call (unknown transfer id)
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1ngcft_1stop(JNIEnv *env, jobject thiz,
+        jlong group_number, jlong peer_id, jint transfer_id, jint reason)
+{
+    TRACE_LOGGER();
+
+    if ((tox_global == NULL) || (ngcft_global == NULL) || (tox_jni_activated_ngcft == false))
+    {
+        return (jint)-99;
+    }
+
+    /*
+     * transfer_id and reason are single bytes. A jint that does not fit
+     * would wrap silently: 256 would turn into 0 and stop a completely
+     * different transfer, and the call would even report success.
+     */
+    if ((transfer_id < 0) || (transfer_id > 255))
+    {
+        dbg(0, "NGCFT:stop:transfer_id out of range:%d", (int)transfer_id);
+        return (jint)-98;
+    }
+
+    if ((reason < 0) || (reason > 255))
+    {
+        dbg(0, "NGCFT:stop:reason out of range:%d", (int)reason);
+        return (jint)-98;
+    }
+
+    bool res = ngcft_stop(ngcft_global, tox_global,
+                          (uint32_t)group_number, (uint32_t)peer_id,
+                          (uint8_t)transfer_id, (uint8_t)reason);
+
+    if (res == false)
+    {
+        return (jint)-1;
+    }
+
+    return (jint)1;
+}
+#endif
+/* NGCFT */
+
 JNIEXPORT jint JNICALL
 Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1reconnect(JNIEnv *env, jobject thiz, jlong group_number)
 {
