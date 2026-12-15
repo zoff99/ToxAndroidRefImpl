@@ -4162,6 +4162,31 @@ Java_com_zoffcc_applications_trifa_MainActivity_ngcmidenable(JNIEnv *env, jobjec
 /* MID_PEERLIST */
 }
 
+/* NGCFT */
+/*
+ * Turn the NGC file transfer module on or off.
+ *
+ * Call this from Java BEFORE create_tox(), exactly like ngcmidenable().
+ * When the module is off, every ngcft_* call below does nothing and the
+ * context is never created, so the app behaves as if ngcft did not exist.
+ */
+JNIEXPORT void JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_ngcftenable(JNIEnv *env, jobject thiz, jint enable)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_NGCFT
+    if (enable == 1)
+    {
+        tox_jni_activated_ngcft = true;
+    }
+    else
+    {
+        tox_jni_activated_ngcft = false;
+    }
+#endif
+}
+/* NGCFT */
+
 // --------------- _toxfuncs_ ---------------
 // --------------- _toxfuncs_ ---------------
 // --------------- _toxfuncs_ ---------------
