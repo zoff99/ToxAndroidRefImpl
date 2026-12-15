@@ -9856,32 +9856,40 @@ static bool ngcft_jni_hex_to_file_id(JNIEnv *env, jstring file_id_hex,
         return false;
     }
 
-    const char *hex_str = (*env)->GetStringUTFChars(env, file_id_hex, NULL);
+    /*
+     * Desktop (JAVA_LINUX) and Android hand out Java strings differently,
+     * and jni_get_utf8_safe() hides that: it returns a malloc'd copy and
+     * its length. Always use that length. Do NOT call strlen() on the
+     * copy: on desktop a NUL character in the string is a real 0 byte,
+     * and strlen() would cut the string there and accept the front half.
+     *
+     * The limit of NGCFT_MAX_FILE_ID * 2 characters is checked by the
+     * helper itself (error -2), so no separate "too long" test is needed.
+     */
+    size_t hex_len = 0;
+    jint err = 0;
+    uint8_t *hex_str = jni_get_utf8_safe(env, file_id_hex, (NGCFT_MAX_FILE_ID * 2), &hex_len, &err);
 
     if (hex_str == NULL)
     {
+        dbg(0, "NGCFT:file_id string not usable:err=%d", (int)err);
         jni_clear_pending_exception(env);
         return false;
     }
 
     bool result = false;
-    const size_t hex_len = strlen(hex_str);
 
     /* two hex characters make one byte, so an odd length cannot be right */
     if ((hex_len % 2) != 0)
     {
         dbg(0, "NGCFT:file_id hex length is odd:%d", (int)hex_len);
     }
-    else if ((hex_len / 2) > NGCFT_MAX_FILE_ID)
-    {
-        dbg(0, "NGCFT:file_id hex too long:%d", (int)hex_len);
-    }
     else
     {
         size_t bin_len = 0;
 
         if (sodium_hex2bin(out_file_id, NGCFT_MAX_FILE_ID,
-                           hex_str, hex_len,
+                           (const char *)hex_str, hex_len,
                            NULL, &bin_len, NULL) == 0)
         {
             *out_file_id_size = bin_len;
@@ -9893,7 +9901,7 @@ static bool ngcft_jni_hex_to_file_id(JNIEnv *env, jstring file_id_hex,
         }
     }
 
-    (*env)->ReleaseStringUTFChars(env, file_id_hex, hex_str);
+    free(hex_str);
     return result;
 }
 
