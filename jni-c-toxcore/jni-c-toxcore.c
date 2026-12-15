@@ -903,6 +903,26 @@ static uint8_t* jni_get_utf8_safe(JNIEnv *env, jstring jstr, size_t max_len, siz
 
     jbyteArray stringJbytes = (jbyteArray)(*env)->CallObjectMethod(env, jstr, getBytes, charsetName);
     (*env)->DeleteLocalRef(env, charsetName);
+
+    /*
+     * getBytes() is Java code and can throw (for example out of memory).
+     * JNI wants an exception check before the next JNI call, and
+     * -Xcheck:jni warns when it is missing. Clear it and report -3,
+     * the same code this branch already uses for "no bytes".
+     */
+    if ((*env)->ExceptionCheck(env) == JNI_TRUE)
+    {
+        (*env)->ExceptionClear(env);
+
+        if (stringJbytes != NULL)
+        {
+            (*env)->DeleteLocalRef(env, stringJbytes);
+        }
+
+        *out_err = -3;
+        return NULL;
+    }
+
     if (stringJbytes == NULL) { *out_err = -3; return NULL; }
 
     jsize plength = (*env)->GetArrayLength(env, stringJbytes);
