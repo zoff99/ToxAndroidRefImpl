@@ -41,6 +41,5 @@
     <string name="pref_description_higher_video_quality">उत्तम व्हिडिओ गुणवत्ता वापरा.
 \nबदल पुन्हा सुरू करणे आवश्यक आहे!</string>
     <string name="pref_title_orbot_enabled">Tor Proxy सक्षम करा</string>
-    <string name="pref_description_orbot_enabled">हे वापरण्यासाठी तुम्हाला Orbot इन्स्टॉल करावे लागेल.
-\nबदल पुन्हा सुरू करणे आवश्यक आहे!</string>
+    <string name="pref_description_orbot_enabled">हे वापरण्यासाठी तुम्हाला Orbot इन्स्टॉल करावे लागेल. \nबदल पुन्हा सुरू करणे आवश्यक आहे!</string>
 </resources>
