@@ -306,16 +306,13 @@
     <!-- Layout texts -->
     <!-- Layout texts -->
     <!-- Layout texts -->
-    <string name="pref_description_X_audio_play_buffer_custom">!!实验性!!
-\n字节为单位的音频播放缓冲，设为0禁用自定义设置</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!!实验性!! \n字节为单位的音频播放缓冲，设为0禁用自定义设置</string>
     <string name="pref_title_X_audio_play_buffer_custom">音频播放缓冲</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!!实验性!!
-\n不要同步视频或音频。如果您有视频通话问题，请使用此设置作为最后的手段。</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!!实验性!! \n不要同步视频或音频。如果您有视频通话问题，请使用此设置作为最后的手段。</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">不要同步音视频</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">H264编码器应该使用内部刷新帧</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 内部刷新</string>
-    <string name="pref_description_force_udp_only">这会强制仅UDP模式，此设定开启情况下可能无法联系到某些联系人。
-\n更改需重启应用！</string>
+    <string name="pref_description_force_udp_only">这会强制仅UDP模式，此设定开启情况下可能无法联系到某些联系人。 \n更改需重启应用！</string>
     <string name="pref_title_force_udp_only">强制 UDP模式</string>
     <string name="layout___migdb_do_not_close">不要关闭这个屏幕</string>
     <string name="layout___migdb_text">正在迁移数据库文件</string>
@@ -328,15 +325,13 @@
     <string name="pref_description_auto_accept_all_upto">自动接受所有最大 200 MByte 的文件</string>
     <string name="pref_title_auto_accept_all_upto">自动接受所有文件</string>
     <string name="layout___iobrowser_start">浏览加密的存储</string>
-    <string name="pref_description_start_on_boot">开机后启动本应用。
-\n从安卓 10 起，谷歌不再允许这一特性</string>
+    <string name="pref_description_start_on_boot">开机后启动本应用。 \n从安卓 10 起，谷歌不再允许这一特性</string>
     <string name="pref_title_start_on_boot">开机时启动</string>
     <string name="pref_description_compact_chatlist">以更紧凑的方式显示聊天信息以节省空间</string>
     <string name="pref_title_compact_chatlist">紧凑式聊天列表</string>
     <string name="layout___export_tox_encrypted_chats_unsecure">*不安全地*导出加密聊天</string>
     <string name="layout___export_tox_encrypted_files_unsecure">*不安全地*导出加密文件</string>
-    <string name="pref_description_window_security">启用此设置会将 FLAG_SECURE 添加到活动。
-\n它可以防止屏幕截图和屏幕录制及在最近预览中显示内容</string>
+    <string name="pref_description_window_security">启用此设置会将 FLAG_SECURE 添加到活动。 \n它可以防止屏幕截图和屏幕录制及在最近预览中显示内容</string>
     <string name="pref_title_window_security">防止截屏</string>
     <string name="pref_description_toxirc_muted_peers_03">已静音用户 3 (如未使用则留空)</string>
     <string name="pref_description_toxirc_muted_peers_02">已静音用户 2 (如未使用则留空)</string>
@@ -348,10 +343,7 @@
     <string name="layout___remove_own_pushurl">移除推送 URL</string>
     <string name="layout___friends_pushurl">好友推送 URL：</string>
     <string name="layout___remove_friends_pushurl">移除好友推送 URL</string>
-    <string name="pref_description_use_push_service">警告：这将使用 Google FCM 或统一推送来节省电池和带宽。
-\n应用将直接通过 HTTPS 连接到某些 PUSH 服务器（而不是通过 Tox）。
-\n此功能需要安装 Tox 推送消息应用。
-\n不接受这一点就不要激活此设置。</string>
+    <string name="pref_description_use_push_service">警告：这将使用 Google FCM 或统一推送来节省电池和带宽。 \n应用将直接通过 HTTPS 连接到某些 PUSH 服务器（而不是通过 Tox）。 \n此功能需要安装 Tox 推送消息应用。 \n不接受这一点就不要激活此设置。</string>
     <string name="pref_title_use_push_service">使用推送服务</string>
     <string name="pref_title_download_push_msg_app">下载推送消息应用</string>
     <string name="layout___conf_title">标题：</string>
