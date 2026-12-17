@@ -12,12 +12,9 @@
     <string name="message_list_activity_name">Czat</string>
     <string name="add_friend_activity_name">Dodaj kontakt</string>
     <string name="pref_title_force_udp_only">wymusz tryb UDP</string>
-    <string name="pref_description_udp_enabled">dla większości urządzeń UDP powoduje znacznie więcej ruchu internetowego.
-\nZmiana wymaga PONOWNEGO URUCHOMIENIA!
-\nDomyślne ustawienie to WYŁĄCZONE</string>
+    <string name="pref_description_udp_enabled">dla większości urządzeń UDP powoduje znacznie więcej ruchu internetowego. \nZmiana wymaga PONOWNEGO URUCHOMIENIA! \nDomyślne ustawienie to WYŁĄCZONE</string>
     <string name="pref_title_udp_enabled">włącz UDP</string>
-    <string name="pref_description_higher_audio_quality">Użyj lepiej jakości dzwięku.
-\nZmiana wymaga PONOWNEGO URUCHOMIENIA!</string>
+    <string name="pref_description_higher_audio_quality">Użyj lepiej jakości dzwięku. \nZmiana wymaga PONOWNEGO URUCHOMIENIA!</string>
     <string name="pref_title_higher_audio_quality">Jakość dzwięku</string>
     <string name="pref_description_mic_gain_factor">Ustaw większe wzmocnienie, jeśli mikrofon nagrywa z małą głośnością</string>
     <string name="pref_title_mic_gain_factor">Wzmocnienie mikrofonu</string>
@@ -48,8 +45,7 @@
     <string name="title_activity_maintenance">Konserwacja</string>
     <string name="title_activity_share">Otwórz z TRIfA</string>
     <string name="title_activity_check_password">Wprowadź hasło</string>
-    <string name="pref_description_orbot_enabled">Musisz zainstalować Orbot aby tego użyć.
-\nZmiana wymaga PONOWNEGO URUCHOMIENIA!</string>
+    <string name="pref_description_orbot_enabled">Musisz zainstalować Orbot aby tego użyć. \nZmiana wymaga PONOWNEGO URUCHOMIENIA!</string>
     <string name="pref_title_X_use_native_audio_play">Natywny system audio</string>
     <string name="pref_description_X_zoom_incoming_video">umożliwienie powiększania okna wideo za pomocą gestów. Funkcja nie jest w pełni zaimplementowana!</string>
     <string name="pref_title_X_zoom_incoming_video">Powiększ okno wideo</string>
@@ -66,28 +62,21 @@
     <string name="pref_description_set_fps">spróbuj ustawić częstotliwość 15 klatek na sekundę, może to spowodować awarię na niektórych telefonach</string>
     <string name="pref_title_set_fps">Ustaw fps</string>
     <string name="pref_title_download_push_msg_app">Pobierz aplikację Push Message App</string>
-    <string name="pref_description_use_push_service">UWAGA: Będzie korzystać z Google FCM lub Unified Push do oszczędzania baterii i przepustowości.
-\nAplikacja będzie używać HTTPS: połączenia z niektórymi serwerami PUSH bezpośrednio (nie przez Tox).
-\nAktywuj tę funkcję tylko wtedy, gdy to akceptujesz.
-\nTa funkcja wymaga zainstalowanej aplikacji Tox Push Message App.</string>
+    <string name="pref_description_use_push_service">UWAGA: Będzie korzystać z Google FCM lub Unified Push do oszczędzania baterii i przepustowości. \nAplikacja będzie używać HTTPS: połączenia z niektórymi serwerami PUSH bezpośrednio (nie przez Tox). \nAktywuj tę funkcję tylko wtedy, gdy to akceptujesz. \nTa funkcja wymaga zainstalowanej aplikacji Tox Push Message App.</string>
     <string name="pref_title_use_push_service">Użyj usługi Push</string>
     <string name="pref_description_compact_chatlist">Wyświetlanie wiadomości czatu bardziej kompaktowo, oszczędzając miejsce</string>
     <string name="pref_title_compact_chatlist">Kompaktowa lista czatów</string>
-    <string name="pref_description_window_security">Włączenie tego ustawienia powoduje dodanie FLAG_SECURE do działań
-\nUniemożliwia ono wykonywanie zrzutów ekranu i nagrywanie ekranu oraz wyświetlanie zawartości w podglądzie przypomnień</string>
+    <string name="pref_description_window_security">Włączenie tego ustawienia powoduje dodanie FLAG_SECURE do działań \nUniemożliwia ono wykonywanie zrzutów ekranu i nagrywanie ekranu oraz wyświetlanie zawartości w podglądzie przypomnień</string>
     <string name="pref_title_window_security">Wyłącz możliwość robienia Zrzutu z ekranu</string>
-    <string name="pref_description_start_on_boot">uruchomić aplikację po starcie systemu.
-\nGoogle już na to nie pozwala, począwszy od Androida 10</string>
+    <string name="pref_description_start_on_boot">uruchomić aplikację po starcie systemu. \nGoogle już na to nie pozwala, począwszy od Androida 10</string>
     <string name="pref_title_start_on_boot">Uruchom przy starcie</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">Koder H264 powinien używać ramek odświeżania wewnętrznego</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 z algorytmem intra-refresh dla połączeń video</string>
     <string name="pref_title_fps_half">Najniższy fps</string>
     <string name="pref_title_orbot_enabled">Włącz pośrednika TOR</string>
-    <string name="pref_description_force_udp_only">wymusi to tryb tylko UDP, niektóre kontakty mogą być nieosiągalne przy włączonym tym ustawieniu
-\nZmiana wymaga RESTARTU!</string>
+    <string name="pref_description_force_udp_only">wymusi to tryb tylko UDP, niektóre kontakty mogą być nieosiągalne przy włączonym tym ustawieniu \nZmiana wymaga RESTARTU!</string>
     <string name="title_activity_conferenceinfo">Szczegóły</string>
-    <string name="pref_description_X_eac_delay_ms">!! Eksperymentalne !!!
-\nOpóźnienie AEC w ms</string>
+    <string name="pref_description_X_eac_delay_ms">!! Eksperymentalne !!! \nOpóźnienie AEC w ms</string>
     <string name="pref_description_X_audio_recording_frame_size">Domyślne ustawienie to 40 ms</string>
     <string name="MainActivity_yes_button">Tak</string>
     <string name="MainActivity_ok_take_me_there_button">OK, zabierz mnie tam</string>
@@ -109,8 +98,7 @@
     <string name="MainActivity_busy">Zajęty</string>
     <string name="MainActivity_no_button">Nie</string>
     <string name="MainActivity_new_noti_token_dialog_title">Token</string>
-    <string name="pref_description_X_misc_button_enabled">!! Eksperymentalne !!!
-\nDodaj Przycisk na Ekranie Połączenia, aby wysłać wiadomość</string>
+    <string name="pref_description_X_misc_button_enabled">!! Eksperymentalne !!! \nDodaj Przycisk na Ekranie Połączenia, aby wysłać wiadomość</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">NIE synchronizuj A/V</string>
     <string name="pref_title_X_eac_delay_ms">Opóźnienie AEC</string>
     <string name="pref_header_data_sync">Dane i synchronizacja</string>
@@ -119,21 +107,17 @@
     <string name="MainActivity_about">O programie</string>
     <string name="MainActivity_friend_is_typing">pisze ...</string>
     <string name="pref_title_X_battery_saving_mode">Tryb oszczędzania baterii</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! Eksperymentalne !!!
-\nNie synchronizuj obrazu ani dźwięku. Użyj tego ustawienia, jeśli masz problemy z połączeniem video, jako ostateczność.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! Eksperymentalne !!! \nNie synchronizuj obrazu ani dźwięku. Użyj tego ustawienia, jeśli masz problemy z połączeniem video, jako ostateczność.</string>
     <string name="pref_description_toxirc_muted_peers_03">Wyciszony użytkownik 3 (pozostawić puste, jeśli nie jest używany)</string>
     <string name="add_friend_activity_help">Wklej Identyfikator Tox znajomego w polu tekstowym powyżej lub dotknij przycisku kodu QR, aby zeskanować kod znajomego za pomocą aparatu.</string>
     <string name="MainActivity_add_to_batt_opt">Proszę dodać TRIfA do listy wyjątków dla optymalizacji baterii!</string>
     <string name="pref_description_video_uv_reversed">Odwróć kolejność płaszczyzn w nagraniu wideo z kamery</string>
     <string name="pref_description_X_use_native_audio_play">!! Eksperymentalne !!!
 \nUżyj natywnego systemu dźwięku do odtwarzania</string>
-    <string name="pref_description_X_battery_saving_mode">!! Eksperymentalne !!!
-\nPozwoli to zaoszczędzić trochę więcej baterii, ale wysyłanie i odbieranie wiadomości będzie trwało dłużej.
-\nPrawdopodobnie również inne złe efekty!</string>
+    <string name="pref_description_X_battery_saving_mode">!! Eksperymentalne !!! \nPozwoli to zaoszczędzić trochę więcej baterii, ale wysyłanie i odbieranie wiadomości będzie trwało dłużej. \nPrawdopodobnie również inne złe efekty!</string>
     <string name="pref_title_video_uv_reversed">Odwróć UV w Wideo</string>
     <string name="pref_title_X_audio_play_buffer_custom">Bufor odtwarzania dźwięku</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! Eksperymentalne !!!
-\nBufor odtwarzania audio w bajtach, ustaw na 0 aby wyłączyć ustawienia własne</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! Eksperymentalne !!! \nBufor odtwarzania audio w bajtach, ustaw na 0 aby wyłączyć ustawienia własne</string>
     <string name="pref_description_toxirc_muted_peers_01">Wyciszony użytkownik 1 (pozostawić puste, jeśli nie jest używany)</string>
     <string name="pref_description_min_audio_samplingrate_out">Domyślne ustawienie to 48000 Hz</string>
     <string name="pref_title_sync_frequency">Częstotliwość synchronizacji</string>
