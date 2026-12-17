@@ -286,8 +286,7 @@
     <string name="pref_title_auto_accept_video">स्वत: चलचित्र स्वीकार करें</string>
     <string name="pref_title_global_font_size">अक्षर का आकार</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">H264 एन्कोडर को इंट्रा रीफ़्रेश फ़्रेम का उपयोग करना चाहिए (H264 encoder should use intra refresh frames)</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! प्रायोगिक !!
-\nऑडियो प्ले बफर बाइट्स में, कस्टम सेटिंग को बंद करने के लिए 0 पर सेट करें</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! प्रायोगिक !! \nऑडियो प्ले बफर बाइट्स में, कस्टम सेटिंग को बंद करने के लिए 0 पर सेट करें</string>
     <string name="pref_title_X_audio_play_buffer_custom">ऑडियो प्ले बफर</string>
     <string name="pref_title_use_camera_x">पृष्ठभूमि हटाएं</string>
     <string name="pref_description_use_camera_x">!! प्रायोगिक !!
@@ -295,13 +294,11 @@
 \nयह अभी पूरी तरह से काम नहीं कर सकता है, कृपया सावधान रहें और हमेशा काम करने के लिए इस पर निर्भर न रहें!</string>
     <string name="pref_description_toxirc_muted_peers_03">म्यूट किया गया उपयोगकर्ता 3 (उपयोग न होने पर खाली छोड़ दें)</string>
     <string name="pref_title_use_push_service">(push service)पुश सर्विस का उपयोग करें</string>
-    <string name="pref_description_window_security">इस सेटिंग को सक्षम करने से गतिविधियों में FLAG_SECURE जुड़ जाता है।
-\nयह स्क्रीनशॉट और स्क्रीन रिकॉर्डिंग को रोकता है और हाल के पूर्वावलोकन में सामग्री दिखाता है</string>
+    <string name="pref_description_window_security">इस सेटिंग को सक्षम करने से गतिविधियों में FLAG_SECURE जुड़ जाता है। \nयह स्क्रीनशॉट और स्क्रीन रिकॉर्डिंग को रोकता है और हाल के पूर्वावलोकन में सामग्री दिखाता है</string>
     <string name="pref_title_window_security">स्क्रीनशॉट लेनेसे रोकें</string>
     <string name="title_activity_groupinfo">समूह की जानकारी</string>
     <string name="pref_title_start_on_boot">(Boot)बूट पर शुरू करें</string>
-    <string name="pref_description_start_on_boot">बूट के बाद एप्लिकेशन को प्रारंभ करें।
-\nGoogle अब Android 10 के साथ इसकी अनुमति नहीं देता है</string>
+    <string name="pref_description_start_on_boot">बूट के बाद एप्लिकेशन को प्रारंभ करें। \nGoogle अब Android 10 के साथ इसकी अनुमति नहीं देता है</string>
     <string name="pref_description_video_cam_resolution">चलचित्र संपर्क के लिए किस विभेदन का उपयोग करें</string>
     <string name="pref_description_global_font_size">अक्षर का आकार चुनें</string>
     <string name="pref_title_download_push_msg_app">(Push Message App)पुश मैसेज एप डाउनलोड करें</string>
@@ -333,10 +330,7 @@
     <string name="pref_description_toxirc_muted_peers_01">म्यूट किया गया उपयोगकर्ता 1 (उपयोग न होने पर खाली छोड़ दें)</string>
     <string name="pref_title_allow_open_encrypted_file_via_intent">एन्क्रिप्टेड स्टोरेज (Encrypted Storage) से फाइलें खोलें</string>
     <string name="pref_description_allow_open_encrypted_file_via_intent">Intent के माध्यम से सीधे एन्क्रिप्टेड स्टोरेज से फाइलें खोलें। यह संभावित रूप से खतरनाक हो सकता है, क्योंकि अन्य दुर्भावनापूर्ण ऐप्स (malicious apps) TRIfA के एन्क्रिप्टेड स्टोरेज में अन्य फाइलें खोल सकते हैं।</string>
-    <string name="pref_description_use_push_service">चेतावनी: यह बैटरी और बैंडविड्थ बचाने के लिए Google FCM या यूनिफाइड पुश का उपयोग करेगा।
-\nऐप HTTPS: कुछ PUSH सर्वर से सीधे कनेक्शन बनाएगा (Tox के माध्यम से नहीं)।
-\nइसे तभी सक्रिय करें जब आप इसे स्वीकार करते हैं।
-\nइस सुविधा के लिए Tox Push Message App इंस्टॉल होना चाहिए।</string>
+    <string name="pref_description_use_push_service">चेतावनी: यह बैटरी और बैंडविड्थ बचाने के लिए Google FCM या यूनिफाइड पुश का उपयोग करेगा। \nऐप HTTPS: कुछ PUSH सर्वर से सीधे कनेक्शन बनाएगा (Tox के माध्यम से नहीं)। \nइसे तभी सक्रिय करें जब आप इसे स्वीकार करते हैं। \nइस सुविधा के लिए Tox Push Message App इंस्टॉल होना चाहिए।</string>
     <string name="pref_description_allow_file_sharing_to_trifa_via_intent">Share Intent के माध्यम से TRIfA को फ़ाइलें साझा करें।</string>
     <string name="add_public_group_activity_help">दिए गए समूह नाम के साथ एक नया सार्वजनिक समूह बनाएं।</string>
     <string name="join_public_group_failed">सार्वजनिक समूह में शामिल होना विफल रहा</string>
@@ -367,16 +361,14 @@
     <string name="pref_title_video_cam_resolution">छायाचित्रक का विभेदन</string>
     <string name="pref_title_mic_gain_factor">ध्वनिग्राही प्राप्ति की मर्यादा</string>
     <string name="pref_description_mic_gain_factor">यदि आपका ध्वनिग्राही कम आवाज के साथ पंजीकृत करता है तो उच्च प्राप्ति निर्धारित करें</string>
-    <string name="pref_description_force_udp_only">यह केवल यूडीपी मोड को बाध्य करेगा, कुछ संपर्क इस सेटिंग के चालू होने पर पहुंच योग्य नहीं हो सकते हैं
-\n परिवर्तन को पुनरारंभ करने की आवश्यकता है!</string>
+    <string name="pref_description_force_udp_only">यह केवल यूडीपी मोड को बाध्य करेगा, कुछ संपर्क इस सेटिंग के चालू होने पर पहुंच योग्य नहीं हो सकते हैं \n परिवर्तन को पुनरारंभ करने की आवश्यकता है!</string>
     <string name="pref_description_use_incognito_keyboard2">कीबोर्ड को यह बताने के लिए चालू करें कि आपके दर्ज किए गए शब्दों से न सीखें</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 अंतः आंतर पुनश्चर्या</string>
     <string name="pref_title_compact_chatlist">संक्षिप्त चैट सूची</string>
     <string name="pref_description_compact_chatlist">यह चैट संदेश को अधिक कॉम्पैक्ट सेविंग स्पेस में प्रदर्शित करता है</string>
     <string name="pref_description_speakerphone_tweak">यदि ऐप कॉल में स्पीकर पर स्विच नहीं करता है, तो इस फिक्स को सक्रिय करने का प्रयास करें।</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">AV सिंक न करें</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! प्रायोगिक !!
-\nवीडियो या ऑडियो को सिंक न करें। यदि आपको वीडियो कॉल की समस्या है, तो अंतिम उपाय के रूप में इस सेटिंग का उपयोग करें।</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! प्रायोगिक !! \nवीडियो या ऑडियो को सिंक न करें। यदि आपको वीडियो कॉल की समस्या है, तो अंतिम उपाय के रूप में इस सेटिंग का उपयोग करें।</string>
     <string name="add_group_activity_help">दिए गए समूह नाम के साथ, एक नया निजी (केवल आमंत्रित) समूह बनाएं।</string>
     <string name="add_group_activity_add">समूह बनाएँ</string>
     <string name="layout___iobrowser_start">एन्क्रिप्टेड स्टोरेज ब्राउज़ करें</string>
