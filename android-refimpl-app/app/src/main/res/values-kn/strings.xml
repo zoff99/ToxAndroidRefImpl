@@ -31,10 +31,10 @@
     <string name="pref_header_general">ಸಾಮಾನ್ಯ</string>
     <string name="pref_title_auto_accept_image">ಚಿತ್ರಗಳನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಸ್ವೀಕರಿಸು</string>
     <string name="pref_description_auto_accept_image">3 MegaByte ಗಾತ್ರದ ಚಿತ್ರಗಳು ಮತ್ತು ಫೋಟೋಗಳನ್ನು ಸ್ವಯಂ ಸ್ವೀಕರಿಸು</string>
-    <string name="pref_title_auto_accept_video">ವೀಡಿಯೊಗಳನ್ನು ಸ್ವಯಂ ಸ್ವೀಕರಿಸಿ </string>
+    <string name="pref_title_auto_accept_video">ವೀಡಿಯೊಗಳನ್ನು ಸ್ವಯಂ ಸ್ವೀಕರಿಸಿ</string>
     <string name="pref_description_auto_accept_video">10 MegaByte ಗಾತ್ರದ ವೀಡಿಯೊಗಳನ್ನು ಸ್ವಯಂ ಸ್ವೀಕರಿಸಿ</string>
-    <string name="pref_title_video_uv_reversed"> ವೀಡಿಯೊದಲ್ಲಿ ರಿವರ್ಸ್ ಯುವಿ  </string>
-    <string name="pref_description_video_uv_reversed">ಕ್ಯಾಮೆರಾ ವೀಡಿಯೊದಲ್ಲಿ ಯುವಿ  ಕ್ರಮವನ್ನು ಹಿಮ್ಮುಖಗೊಳಿಸಿ</string>
+    <string name="pref_title_video_uv_reversed">ವೀಡಿಯೊದಲ್ಲಿ ರಿವರ್ಸ್ ಯುವಿ</string>
+    <string name="pref_description_video_uv_reversed">ಕ್ಯಾಮೆರಾ ವೀಡಿಯೊದಲ್ಲಿ ಯುವಿ ಕ್ರಮವನ್ನು ಹಿಮ್ಮುಖಗೊಳಿಸಿ</string>
     <string name="pref_title_software_echo_cancel">ಪ್ರತಿಧ್ವನಿ ರದ್ದತಿ</string>
     <string name="pref_description_software_echo_cancel">ಸಾಫ್ಟ್‌ವೇರ್ ಎಕೋ ರದ್ದತಿ ಬಳಸಿ</string>
     <string name="pref_title_higher_video_quality">ವೀಡಿಯೊ ಗುಣಮಟ್ಟ</string>
@@ -317,8 +317,7 @@
     <string name="messages_search_default_text">ಹುಡುಕಿ Kannada ...</string>
     <string name="layout___group_id">ಗುಂಪು ID</string>
     <string name="layout___friends_pushurl">ಸ್ನೇಹಿತರ ಪುಶ್ URL:</string>
-    <string name="pref_description_window_security">ಈ ಸೆಟ್ಟಿಂಗ್ ಅನ್ನು ಸಕ್ರಿಯಗೊಳಿಸುವುದರಿಂದ ಚಟುವಟಿಕೆಗಳಿಗೆ FLAG_SECURE ಸೇರಿಸುತ್ತದೆ.
-\nಇದು ಸ್ಕ್ರೀನ್ ಶಾಟ್ ಗಳು ಮತ್ತು ಪರದೆ ರೆಕಾರ್ಡಿಂಗ್ ಮತ್ತು ಇತ್ತೀಚಿನ ಮುನ್ನೋಟದಲ್ಲಿ ವಿಷಯವನ್ನು ತೋರಿಸುವುದನ್ನು ತಡೆಯುತ್ತದೆ</string>
+    <string name="pref_description_window_security">ಈ ಸೆಟ್ಟಿಂಗ್ ಅನ್ನು ಸಕ್ರಿಯಗೊಳಿಸುವುದರಿಂದ ಚಟುವಟಿಕೆಗಳಿಗೆ FLAG_SECURE ಸೇರಿಸುತ್ತದೆ. \nಇದು ಸ್ಕ್ರೀನ್ ಶಾಟ್ ಗಳು ಮತ್ತು ಪರದೆ ರೆಕಾರ್ಡಿಂಗ್ ಮತ್ತು ಇತ್ತೀಚಿನ ಮುನ್ನೋಟದಲ್ಲಿ ವಿಷಯವನ್ನು ತೋರಿಸುವುದನ್ನು ತಡೆಯುತ್ತದೆ</string>
     <string name="pref_title_window_security">ಸ್ಕ್ರೀನ್ ಶಾಟ್ ಗಳನ್ನು ತಡೆಗಟ್ಟಿ</string>
     <string name="pref_title_download_push_msg_app">ಪುಶ್ ಮೆಸೇಜ್ ಅಪ್ಲಿಕೇಶನ್ ಡೌನ್ ಲೋಡ್ ಮಾಡಿ</string>
     <string name="title_activity_groupinfo">ಗುಂಪು ಮಾಹಿತಿ</string>
@@ -345,14 +344,10 @@
     <string name="pref_description_use_incognito_keyboard2">ನೀವು ನಮೂದಿಸಿದ ಪದಗಳಿಂದ ಕಲಿಯಬೇಡಿ ಎಂದು ಕೀಲಿಮಣೆಗೆ ಹೇಳಲು ಆನ್ ಮಾಡಿ</string>
     <string name="pref_title_use_push_service">ಪುಶ್ ಸೇವೆಯನ್ನು ಬಳಸಿ</string>
     <string name="pref_title_allow_open_encrypted_file_via_intent">ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಸಂಗ್ರಹಣೆಯಿಂದ ಫೈಲ್‌ಗಳನ್ನು ತೆರೆಯಿರಿ</string>
-    <string name="pref_description_use_push_service">ಎಚ್ಚರಿಕೆ: ಬ್ಯಾಟರಿ ಮತ್ತು ಬ್ಯಾಂಡ್ವಿಡ್ತ್ ಅನ್ನು ಉಳಿಸಲು ಇದು ಗೂಗಲ್ ಎಫ್ಸಿಎಂ ಅಥವಾ ಯುನಿಫೈಡ್ ಪುಶ್ ಅನ್ನು ಬಳಸುತ್ತದೆ.
-\nಅಪ್ಲಿಕೇಶನ್ HTTPS: ಕೆಲವು PUSH ಸರ್ವರ್ ಗಳಿಗೆ ನೇರವಾಗಿ (Tox ಮೂಲಕ ಅಲ್ಲ) ಸಂಪರ್ಕಗಳನ್ನು ಮಾಡುತ್ತದೆ.
-\nನೀವು ಅದನ್ನು ಒಪ್ಪಿಕೊಂಡರೆ ಮಾತ್ರ ಇದನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ.
-\nಈ ವೈಶಿಷ್ಟ್ಯಕ್ಕೆ ಟಾಕ್ಸ್ ಪುಶ್ ಮೆಸೇಜ್ ಅಪ್ಲಿಕೇಶನ್ ಅನ್ನು ಇನ್ಸ್ಟಾಲ್ ಮಾಡುವ ಅಗತ್ಯವಿದೆ.</string>
+    <string name="pref_description_use_push_service">ಎಚ್ಚರಿಕೆ: ಬ್ಯಾಟರಿ ಮತ್ತು ಬ್ಯಾಂಡ್ವಿಡ್ತ್ ಅನ್ನು ಉಳಿಸಲು ಇದು ಗೂಗಲ್ ಎಫ್ಸಿಎಂ ಅಥವಾ ಯುನಿಫೈಡ್ ಪುಶ್ ಅನ್ನು ಬಳಸುತ್ತದೆ. \nಅಪ್ಲಿಕೇಶನ್ HTTPS: ಕೆಲವು PUSH ಸರ್ವರ್ ಗಳಿಗೆ ನೇರವಾಗಿ (Tox ಮೂಲಕ ಅಲ್ಲ) ಸಂಪರ್ಕಗಳನ್ನು ಮಾಡುತ್ತದೆ. \nನೀವು ಅದನ್ನು ಒಪ್ಪಿಕೊಂಡರೆ ಮಾತ್ರ ಇದನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ. \nಈ ವೈಶಿಷ್ಟ್ಯಕ್ಕೆ ಟಾಕ್ಸ್ ಪುಶ್ ಮೆಸೇಜ್ ಅಪ್ಲಿಕೇಶನ್ ಅನ್ನು ಇನ್ಸ್ಟಾಲ್ ಮಾಡುವ ಅಗತ್ಯವಿದೆ.</string>
     <string name="pref_title_allow_file_sharing_to_trifa_via_intent">ಫೈಲ್ ಗಳನ್ನು ಹಂಚಿಕೊಳ್ಳಿ</string>
     <string name="pref_description_allow_open_encrypted_file_via_intent">ಇಂಟೆಂಟ್ ಮೂಲಕ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಸಂಗ್ರಹಣೆಯಿಂದ ನೇರವಾಗಿ ಫೈಲ್‌ಗಳನ್ನು ತೆರೆಯಿರಿ. ಇದು ಅಪಾಯಕಾರಿಯಾಗಬಹುದು, ಏಕೆಂದರೆ ಇತರ ದುರುದ್ದೇಶಪೂರಿತ ಅಪ್ಲಿಕೇಶನ್‌ಗಳು TRIfA ನ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಸಂಗ್ರಹಣೆಯಲ್ಲಿ ಇತರ ಫೈಲ್‌ಗಳನ್ನು ತೆರೆಯಬಹುದು.</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! ಪ್ರಯೋಗಾತ್ಮಕ !!
-\nಆಡಿಯೋ ಪ್ಲೇ ಬಫರ್ ಅನ್ನು ಬೈಟ್ ಗಳಲ್ಲಿ, ಕಸ್ಟಮ್ ಸೆಟ್ಟಿಂಗ್ ಅನ್ನು ನಿಷ್ಕ್ರಿಯಗೊಳಿಸಲು 0 ಗೆ ಹೊಂದಿಸಿ</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! ಪ್ರಯೋಗಾತ್ಮಕ !! \nಆಡಿಯೋ ಪ್ಲೇ ಬಫರ್ ಅನ್ನು ಬೈಟ್ ಗಳಲ್ಲಿ, ಕಸ್ಟಮ್ ಸೆಟ್ಟಿಂಗ್ ಅನ್ನು ನಿಷ್ಕ್ರಿಯಗೊಳಿಸಲು 0 ಗೆ ಹೊಂದಿಸಿ</string>
     <string name="pref_description_use_camera_x">!! ಪ್ರಯೋಗಾತ್ಮಕ !!
 \nಕ್ಯಾಮರಾX ಬಳಸಿ ಮತ್ತು ವೀಡಿಯೊ ಕರೆಗಳಲ್ಲಿ ಹಿನ್ನೆಲೆಯನ್ನು ತೆಗೆದುಹಾಕಿ
 \nಇದು ಇನ್ನೂ ಸಂಪೂರ್ಣವಾಗಿ ಕೆಲಸ ಮಾಡದಿರಬಹುದು, ದಯವಿಟ್ಟು ಜಾಗರೂಕರಾಗಿರಿ ಮತ್ತು ಯಾವಾಗಲೂ ಕೆಲಸ ಮಾಡಲು ಇದರ ಮೇಲೆ ಅವಲಂಬಿತರಾಗಬೇಡಿ!</string>
@@ -367,10 +362,8 @@
     <string name="pref_title_auto_accept_all_upto">ಎಲ್ಲಾ ಫೈಲ್‌ಗಳನ್ನು ಸ್ವಯಂ ಸ್ವೀಕರಿಸಿ</string>
     <string name="pref_description_auto_accept_all_upto">200 MegaByte ಗಾತ್ರದವರೆಗಿನ ಎಲ್ಲಾ ಫೈಲ್ ಗಳನ್ನು ಸ್ವಯಂ ಸ್ವೀಕರಿಸು</string>
     <string name="pref_title_force_udp_only">ಬಲ UDP ಮೋಡ್</string>
-    <string name="pref_description_force_udp_only">ಇದು ಕೇವಲ UDP ಮೋಡ್ ಅನ್ನು ಒತ್ತಾಯಿಸುತ್ತದೆ, ಈ ಸೆಟ್ಟಿಂಗ್ ಆನ್ ಆಗಿರುವುದರಿಂದ ಕೆಲವು ಸಂಪರ್ಕಗಳನ್ನು ತಲುಪಲು ಸಾಧ್ಯವಾಗದಿರಬಹುದು
-\nಬದಲಾವಣೆಗೆ ಮರುಪ್ರಾರಂಭದ ಅಗತ್ಯವಿದೆ!</string>
-    <string name="pref_description_start_on_boot">ಬೂಟ್ ಮಾಡಿದ ನಂತರ ಅಪ್ಲಿಕೇಶನ್ ಅನ್ನು ಪ್ರಾರಂಭಿಸಿ.
-\nಆಂಡ್ರಾಯ್ಡ್ 10 ನಿಂದ ಪ್ರಾರಂಭಿಸಿ ಗೂಗಲ್ ಇನ್ನು ಮುಂದೆ ಇದನ್ನು ಅನುಮತಿಸುವುದಿಲ್ಲ</string>
+    <string name="pref_description_force_udp_only">ಇದು ಕೇವಲ UDP ಮೋಡ್ ಅನ್ನು ಒತ್ತಾಯಿಸುತ್ತದೆ, ಈ ಸೆಟ್ಟಿಂಗ್ ಆನ್ ಆಗಿರುವುದರಿಂದ ಕೆಲವು ಸಂಪರ್ಕಗಳನ್ನು ತಲುಪಲು ಸಾಧ್ಯವಾಗದಿರಬಹುದು \nಬದಲಾವಣೆಗೆ ಮರುಪ್ರಾರಂಭದ ಅಗತ್ಯವಿದೆ!</string>
+    <string name="pref_description_start_on_boot">ಬೂಟ್ ಮಾಡಿದ ನಂತರ ಅಪ್ಲಿಕೇಶನ್ ಅನ್ನು ಪ್ರಾರಂಭಿಸಿ. \nಆಂಡ್ರಾಯ್ಡ್ 10 ನಿಂದ ಪ್ರಾರಂಭಿಸಿ ಗೂಗಲ್ ಇನ್ನು ಮುಂದೆ ಇದನ್ನು ಅನುಮತಿಸುವುದಿಲ್ಲ</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 ಇಂಟ್ರಾ ರಿಫ್ರೆಶ್</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">H264 ಎನ್ ಕೋಡರ್ ಇಂಟ್ರಾ ರಿಫ್ರೆಶ್ ಫ್ರೇಮ್ ಗಳನ್ನು ಬಳಸಬೇಕು</string>
     <string name="pref_title_custom_bootstrap_nodes">ಕಸ್ಟಮ್ ಬೂಟ್ ಸ್ಟ್ರಾಪ್ ನೋಡ್ ಗಳನ್ನು ಬಳಸಿ</string>
@@ -401,8 +394,7 @@
     <string name="wrong_credentials_error">ತಪ್ಪು ರುಜುವಾತುಗಳು</string>
     <string name="layout___add_friend">ಗೆಳೆಯನನ್ನು ಸೇರಿಸು</string>
     <string name="layout___create_new_private_group">ಹೊಸ ಖಾಸಗಿ ಸಮೂಹವನ್ನು ರಚಿಸಿ</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! ಪ್ರಯೋಗಾತ್ಮಕ !!
-\nವೀಡಿಯೊ ಅಥವಾ ಆಡಿಯೋವನ್ನು ಸಿಂಕ್ ಮಾಡಬೇಡಿ. ನಿಮಗೆ ವೀಡಿಯೊಕಾಲ್ ಸಮಸ್ಯೆಗಳಿದ್ದರೆ, ಕೊನೆಯ ಪ್ರಯತ್ನವಾಗಿ ಈ ಸೆಟ್ಟಿಂಗ್ ಅನ್ನು ಬಳಸಿ.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! ಪ್ರಯೋಗಾತ್ಮಕ !! \nವೀಡಿಯೊ ಅಥವಾ ಆಡಿಯೋವನ್ನು ಸಿಂಕ್ ಮಾಡಬೇಡಿ. ನಿಮಗೆ ವೀಡಿಯೊಕಾಲ್ ಸಮಸ್ಯೆಗಳಿದ್ದರೆ, ಕೊನೆಯ ಪ್ರಯತ್ನವಾಗಿ ಈ ಸೆಟ್ಟಿಂಗ್ ಅನ್ನು ಬಳಸಿ.</string>
     <string name="pref_title_use_camera_x">ಹಿನ್ನೆಲೆ ತೆಗೆದುಹಾಕಿ</string>
     <string name="pref_title_X_audio_play_buffer_custom">ಆಡಿಯೋ ಪ್ಲೇ ಬಫರ್</string>
     <string name="pref_description_toxirc_muted_peers_01">ಮ್ಯೂಟ್ ಮಾಡಿದ ಬಳಕೆದಾರ 1 (ಬಳಸದಿದ್ದರೆ ಖಾಲಿ ಬಿಡಿ)</string>
