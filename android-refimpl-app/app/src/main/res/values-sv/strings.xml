@@ -92,7 +92,7 @@
     <string name="pref_title_X_battery_saving_mode">Batterisparläge</string>
     <string name="pref_description_X_battery_saving_mode">!! Experimentellt !! \nDetta sparar lite mer batteri, men meddelandet tar längre tid att skicka och ta emot. \n Troligtvis några andra dåliga effekter också!</string>
     <string name="pref_title_X_misc_button_enabled">Övrigt. Knapp</string>
-    <string name="pref_description_X_misc_button_enabled">!! Expermimental !! \lägg till en knapp på samtalskärmen för att skicka ett fast meddelande</string>
+    <string name="pref_description_X_misc_button_enabled">!! Expermimental !! ägg till en knapp på samtalskärmen för att skicka ett fast meddelande</string>
     <string name="pref_title_X_eac_delay_ms">AEC försening</string>
     <string name="pref_description_X_eac_delay_ms">!! Experimentell !! \nAEC-försening i ms</string>
     <string name="pref_title_add_friends_to_messages">Lägg till vänner i meddelanden</string>
