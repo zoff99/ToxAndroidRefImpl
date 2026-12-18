@@ -54,7 +54,7 @@
         <item>NV21</item>
     </string-array>
     <string name="pref_title_higher_audio_quality">کیفیت صدا</string>
-    <string name="pref_description_higher_audio_quality">از کیفیت صوتی بهتری استفاده کنید. \تغییر نیاز به تنظیم مجدد دارد!</string>
+    <string name="pref_description_higher_audio_quality">از کیفیت صوتی بهتری استفاده کنید. غییر نیاز به تنظیم مجدد دارد!</string>
     <string-array name="pref_higher_audio_quality_titles">
         <item>کم \n(6 کیلوبایت در ثانیه)</item>
         <item>عادی \n(32 کیلوبایت بر ثانیه)</item>

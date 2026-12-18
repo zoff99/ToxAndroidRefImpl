@@ -44,16 +44,11 @@
     <string name="pref_title_camera_get_preview_format">Տեսախցիկի նախնական դիտում</string>
     <string name="pref_description_camera_get_preview_format">Տեսախցիկի նախնական դիտումը կարող է չաշխատել որոշ հեռախոսներիում</string>
     <string name="pref_title_mic_gain_factor">Խոսափողի ուժեղացում</string>
-    <string name="pref_description_higher_audio_quality">Օգտագործել բարձր որակի ձայն
-\nՎԵՐԱԲԱՑԵԼ ծրագիրը փոփոխելուց հետո</string>
-    <string name="pref_description_udp_enabled">Շատ հեռախոսների դեպքում UDP օգտագործում է ավելի շատ ինտերնետ
-\nՎԵՐԱԲԱՑԵԼ ծրագիրը փոփոխելուց հետո
-\nԿանխադրված կարգավորումն է ԱՆՋԱՏՎԱԾ</string>
-    <string name="pref_description_force_udp_only">Օգտագործել միայն UDP, այս կարգավորումը միացնելու դեպքում որոշ կոնտակտներ կարող են դառնալ անհասանելի
-\nփոխելու դեպքում ՎԵՐԱԲԵՌՆԵԼ ծրագիրը</string>
+    <string name="pref_description_higher_audio_quality">Օգտագործել բարձր որակի ձայն \nՎԵՐԱԲԱՑԵԼ ծրագիրը փոփոխելուց հետո</string>
+    <string name="pref_description_udp_enabled">Շատ հեռախոսների դեպքում UDP օգտագործում է ավելի շատ ինտերնետ \nՎԵՐԱԲԱՑԵԼ ծրագիրը փոփոխելուց հետո \nԿանխադրված կարգավորումն է ԱՆՋԱՏՎԱԾ</string>
+    <string name="pref_description_force_udp_only">Օգտագործել միայն UDP, այս կարգավորումը միացնելու դեպքում որոշ կոնտակտներ կարող են դառնալ անհասանելի \nփոխելու դեպքում ՎԵՐԱԲԵՌՆԵԼ ծրագիրը</string>
     <string name="pref_title_orbot_enabled">միացնել Tor Պրոքսի</string>
-    <string name="pref_description_orbot_enabled">Այս կարգավորումը օգտագործելու համար պետք է տեղադրել Orbot ծրագիրը
-\nփոխելու դեպքում ՎԵՐԱԲԵՌՆԵԼ ծրագիրը</string>
+    <string name="pref_description_orbot_enabled">Այս կարգավորումը օգտագործելու համար պետք է տեղադրել Orbot ծրագիրը \nփոխելու դեպքում ՎԵՐԱԲԵՌՆԵԼ ծրագիրը</string>
     <string name="pref_title_fps_half">իջեցնել կադրերի քանակը</string>
     <string name="pref_description_fps_half">Իջեցնել կադրերի քանակը 1/2֊ով․ 12 կադր/վայրկյան 25֊ի փոխարեն</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 ներքին թարմեցում</string>

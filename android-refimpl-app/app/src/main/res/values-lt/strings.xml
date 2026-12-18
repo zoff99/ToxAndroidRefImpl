@@ -3,12 +3,9 @@
     <string name="pref_description_video_uv_reversed">Apversti UV plokščių tvarką kameros vaizde</string>
     <string name="title_activity_conferencepeerinfo">Bendro informacija</string>
     <string name="pref_title_X_battery_saving_mode">Baterijos taupymo režimas</string>
-    <string name="pref_description_force_udp_only">Tai priverstinai įjungs tik UDP režimą, kai kurie kontaktai gali būti nepasiekiami, kai įjungtas šis režimas
-\nPokyčiui pritaikyti reikia PALEISTI IŠ NAUJO!</string>
+    <string name="pref_description_force_udp_only">Tai priverstinai įjungs tik UDP režimą, kai kurie kontaktai gali būti nepasiekiami, kai įjungtas šis režimas \nPokyčiui pritaikyti reikia PALEISTI IŠ NAUJO!</string>
     <string name="pref_title_force_udp_only">Priverstinai naudoti UDP režimą</string>
-    <string name="pref_description_udp_enabled">Daugeliui mobilių prietaisų UDP padidins interneto srautą.
-\nPokyčiui pritaikyti reikia PALEISTI IŠ NAUJO
-\nNumatytasis režimas IŠJUNGTA</string>
+    <string name="pref_description_udp_enabled">Daugeliui mobilių prietaisų UDP padidins interneto srautą. \nPokyčiui pritaikyti reikia PALEISTI IŠ NAUJO \nNumatytasis režimas IŠJUNGTA</string>
     <string name="title_activity_calling">Skambinti</string>
     <string name="pref_title_mic_gain_factor">Mikrofono stiprumas</string>
     <string name="title_activity_crash">Triktis</string>
@@ -17,8 +14,7 @@
     <string name="layout___remove_own_relay">Pašalinti savo Relay</string>
     <string name="layout___friends_relay_pubkey">Draugų Relay viešas raktas:</string>
     <string name="layout___remove_friends_relay">Pašalinti Draugų Relay</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! Bandoma !!
-\nGarso grotuvo buferis bitais, nustatykite į 0, kad išjungtumėte reguliavimą</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! Bandoma !! \nGarso grotuvo buferis bitais, nustatykite į 0, kad išjungtumėte reguliavimą</string>
     <string name="pref_description_local_discovery_enabled">Naudotis mazgus vietiniame LAN, kad prijungti bootstrap</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">H264 enkoderis turėtų naudoti intra atnaujinimo kadrus</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 intra atnaujinimas</string>
@@ -133,18 +129,13 @@
     <string name="pref_header_data_sync">Duomenys ir sinchronizavimas</string>
     <string name="pref_title_add_friends_to_messages">Pridėti draugų prie žinučių</string>
     <string name="pref_title_X_audio_play_buffer_custom">Garso grotuvo buferis</string>
-    <string name="pref_description_X_eac_delay_ms">!! Bandoma !!
-\nAEC užlaikymas ms</string>
+    <string name="pref_description_X_eac_delay_ms">!! Bandoma !! \nAEC užlaikymas ms</string>
     <string name="pref_title_X_eac_delay_ms">AEC užlaikymas</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! Bandoma !!
-\nNesinchronizuoti Vaizdo ar Garso. Įjungti tik paskutiniu atveju, kai turite vaizdo skambučio problemų.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! Bandoma !! \nNesinchronizuoti Vaizdo ar Garso. Įjungti tik paskutiniu atveju, kai turite vaizdo skambučio problemų.</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">NEsinchronizuoti AV</string>
-    <string name="pref_description_X_misc_button_enabled">!! Bandoma !!
-\nPridėti mygtuką skambinimo lange, fiksuotos žinutės siuntimui</string>
+    <string name="pref_description_X_misc_button_enabled">!! Bandoma !! \nPridėti mygtuką skambinimo lange, fiksuotos žinutės siuntimui</string>
     <string name="pref_title_X_misc_button_enabled">Kt. Mygtukas</string>
-    <string name="pref_description_X_battery_saving_mode">!! Bandoma !!
-\nTai mažiau iškraus bateriją, tačiau užtruks ilgiau siųsti ir gauti žinutes.
-\nGali būti ir kitų blogų efektų!</string>
+    <string name="pref_description_X_battery_saving_mode">!! Bandoma !! \nTai mažiau iškraus bateriją, tačiau užtruks ilgiau siųsti ir gauti žinutes. \nGali būti ir kitų blogų efektų!</string>
     <string name="pref_description_X_use_native_audio_play">!! Bandoma !!
 \nNaudoti vietinę garso išvestį garsui leisti</string>
     <string name="pref_title_X_use_native_audio_play">Vietinė garso sistema</string>
@@ -161,12 +152,10 @@
     <string name="pref_title_set_fps">Nustatyti kps</string>
     <string name="pref_description_fps_half">Vaizdo kadrų dažnis 1/2 : 12kps, vietoje 25kps</string>
     <string name="pref_title_fps_half">Mažiau kps (kadrų per sekundę)</string>
-    <string name="pref_description_orbot_enabled">Norint naudoti, privalote įdiegti Orbot.
-\nPokyčiui pritaikyti reikia PALEISTI IŠ NAUJO!</string>
+    <string name="pref_description_orbot_enabled">Norint naudoti, privalote įdiegti Orbot. \nPokyčiui pritaikyti reikia PALEISTI IŠ NAUJO!</string>
     <string name="pref_title_orbot_enabled">Leisti Tor tarpininkavimą</string>
     <string name="pref_title_udp_enabled">Leisti UDP</string>
-    <string name="pref_description_higher_audio_quality">Naudoti geresnę garso kokybę.
-\nPokyčiui pritaikyti būtina PALEISTI IŠ NAUJO!</string>
+    <string name="pref_description_higher_audio_quality">Naudoti geresnę garso kokybę. \nPokyčiui pritaikyti būtina PALEISTI IŠ NAUJO!</string>
     <string name="pref_title_higher_audio_quality">Garso kokybė</string>
     <string name="pref_description_mic_gain_factor">Nustatyti didesnį stiprumą, jei jūsų mikrofonas įrašo žemu garsu</string>
     <string name="pref_description_camera_get_preview_format">Parodomasis kameros formatas kai kuriuose telefonuose gali būti netikslus</string>
@@ -216,11 +205,9 @@
     <string name="pref_title_toxirc_muted_peers_01">Toxirc Bridge nutildyti vartotojai</string>
     <string name="pref_description_compact_chatlist">Pateikite susirašinėjimus kompaktiškiau taupydami vietą</string>
     <string name="pref_title_compact_chatlist">Suglaudinti susirašinėjimų sąrašą</string>
-    <string name="pref_description_window_security">Įgalinus šį nustatymą, prie veiklų bus pridėta FLAG_SECURE.
-\nTai apsaugos nuo ekrano nuotraukų darymo, ekrano vaizdo įrašinėjimo bei turinio rodymo \"Naujausieji\" peržiūroje</string>
+    <string name="pref_description_window_security">Įgalinus šį nustatymą, prie veiklų bus pridėta FLAG_SECURE. \nTai apsaugos nuo ekrano nuotraukų darymo, ekrano vaizdo įrašinėjimo bei turinio rodymo \"Naujausieji\" peržiūroje</string>
     <string name="pref_title_window_security">neleisti daryti ekrano nuotraukų</string>
-    <string name="pref_description_start_on_boot">startuoti aplikaciją po įrenginio paleidimo.
-\nGoogle to nebeleidžia pradedant nuo Android 10</string>
+    <string name="pref_description_start_on_boot">startuoti aplikaciją po įrenginio paleidimo. \nGoogle to nebeleidžia pradedant nuo Android 10</string>
     <string name="pref_title_start_on_boot">startuoti paleidus įrenginį</string>
     <string name="layout___migdb_do_not_close">NEUŽDARYKITE šio ekrano</string>
     <string name="messages_search_default_text">ieškoti ...</string>
@@ -233,10 +220,7 @@
     <string name="layout___remove_own_pushurl">pašalinti Push URL</string>
     <string name="layout___friends_pushurl">Draugo Push URL:</string>
     <string name="layout___remove_friends_pushurl">pašalinti draugo Push URL</string>
-    <string name="pref_description_use_push_service">ĮSPĖJIMAS: siekiant taupyti bateriją ir pralaidumą, bus naudojamas Google FCM arba Unified Push.
-\nPrograma tiesiogiai (ne per Tox) užmegs HTTPS: ryšius su kai kuriais PUSH serveriais.
-\nAktyvuokite tai tik tuo atveju, jei su tuo sutinkate.
-\nŠiai funkcijai reikalinga įdiegta Tox Push Message programa.</string>
+    <string name="pref_description_use_push_service">ĮSPĖJIMAS: siekiant taupyti bateriją ir pralaidumą, bus naudojamas Google FCM arba Unified Push. \nPrograma tiesiogiai (ne per Tox) užmegs HTTPS: ryšius su kai kuriais PUSH serveriais. \nAktyvuokite tai tik tuo atveju, jei su tuo sutinkate. \nŠiai funkcijai reikalinga įdiegta Tox Push Message programa.</string>
     <string name="pref_title_use_push_service">Naudoti Push paslaugą</string>
     <string name="pref_title_download_push_msg_app">Atsisiųsti Push žinučių programėlę</string>
     <string name="layout___conf_title">Pavadinimas:</string>

@@ -291,16 +291,13 @@
     <string name="pref_description_auto_accept_video">auto accettare video fino a 40 MByte di dimensione</string>
     <string name="pref_title_auto_accept_video">accettare automaticamente i video</string>
     <string name="conference_audio_activity_player_name">Lettore di audioconferenza</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! Sperimentale!!
-\nBuffer di riproduzione audio in byte, impostato a 0 per disabilitare l\'impostazione personalizzata</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! Sperimentale!! \nBuffer di riproduzione audio in byte, impostato a 0 per disabilitare l\'impostazione personalizzata</string>
     <string name="pref_title_X_audio_play_buffer_custom">Buffer di riproduzione audio</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! Sperimentale !!
-\nNon sincronizza video o audio. Usa questa impostazione se hai problemi con la videocall, come ultima risorsa.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! Sperimentale !! \nNon sincronizza video o audio. Usa questa impostazione se hai problemi con la videocall, come ultima risorsa.</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">NON sincronizzare AV</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">Aggiornamento intra H264</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">Il codificatore H264 dovrebbe utilizzare frame di aggiornamento intra</string>
-    <string name="pref_description_force_udp_only">questo forzerà la modalità solo UDP, alcuni contatti potrebbero non essere raggiungibili con questa impostazione attivata
-\nIl cambiamento ha bisogno di RESTART!</string>
+    <string name="pref_description_force_udp_only">questo forzerà la modalità solo UDP, alcuni contatti potrebbero non essere raggiungibili con questa impostazione attivata \nIl cambiamento ha bisogno di RESTART!</string>
     <string name="layout___migdb_do_not_close">NON CHIUDERE questa schermata</string>
     <string name="layout___migdb_text">Spostare database</string>
     <string name="wrong_credentials_error">Credenziali sbagliate</string>
@@ -312,8 +309,7 @@
     <string name="MainActivity_yes_button">si</string>
     <string name="pref_description_auto_accept_all_upto">accettare automaticamente tutti i file fino a 200 MByte di dimensioni</string>
     <string name="pref_title_auto_accept_all_upto">accettare automaticamente tutti i file</string>
-    <string name="pref_description_start_on_boot">avvia l\'applicazione dopo il boot.
-\nGoogle non lo permette più a partire da Android 10</string>
+    <string name="pref_description_start_on_boot">avvia l\'applicazione dopo il boot. \nGoogle non lo permette più a partire da Android 10</string>
     <string name="pref_title_start_on_boot">avviare al boot</string>
     <string name="pref_description_compact_chatlist">Visualizza il messaggio di chat più compatto risparmiando spazio</string>
     <string name="pref_title_compact_chatlist">Lista chat compatta</string>
@@ -322,8 +318,7 @@
     <string name="pref_title_use_incognito_keyboard2">Tastiera in incognito</string>
     <string name="pref_description_use_incognito_keyboard2">Attivare per indicare alla tastiera di non imparare dalle parole immesse</string>
     <string name="pref_title_window_security">Preveni gli screenshot</string>
-    <string name="pref_description_window_security">Abilitando questa impostazione aggiunge FLAG_SECURE alle attività.
-\nPreviene screenshot e registrazioni allo schermo e le preview di contenuti</string>
+    <string name="pref_description_window_security">Abilitando questa impostazione aggiunge FLAG_SECURE alle attività. \nPreviene screenshot e registrazioni allo schermo e le preview di contenuti</string>
     <string name="ProfileActivity_delete_avatar_dialog_title">Rimuovere l\'immagine del profilo</string>
     <string name="ProfileActivity_delete_avatar_dialog_text">Vuoi rimuovere la tua immagine del profilo\?</string>
     <string name="layout___capabilities">Capacità:</string>
@@ -342,10 +337,7 @@
     <string name="layout___friends_pushurl">URL push degli amici:</string>
     <string name="layout___remove_friends_pushurl">rimuovi l\'URL push di amici</string>
     <string name="layout___export_tox_encrypted_files_unsecure">Esporta file criptati *non sicuro*</string>
-    <string name="pref_description_use_push_service">ATTENZIONE: Questo userà Google FCM o Unified Push per salvare batteria e larghezza di banda.
-\nL\'app farà connessioni HTTPS direttamente ad alcuni server PUSH (non via Tox).
-\nAttiva questo solo se accetti questo.
-\nQuesta funzionalità ha bisogno che l\'app Tox Message App sia installata.</string>
+    <string name="pref_description_use_push_service">ATTENZIONE: Questo userà Google FCM o Unified Push per salvare batteria e larghezza di banda. \nL\'app farà connessioni HTTPS direttamente ad alcuni server PUSH (non via Tox). \nAttiva questo solo se accetti questo. \nQuesta funzionalità ha bisogno che l\'app Tox Message App sia installata.</string>
     <string name="pref_title_allow_file_sharing_to_trifa_via_intent">condividere file</string>
     <string name="layout___remove_own_pushurl">Rimuovi URL Push</string>
     <string name="layout___own_pushurl">URL push:</string>
