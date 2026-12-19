@@ -37,6 +37,10 @@
 #include <fcntl.h>
 #include <errno.h>
 
+#ifdef _WIN32
+#include <io.h> /* _commit() and _fileno(), see jni_sync_file() */
+#endif
+
 #include <tox/tox.h>
 
 #ifdef TOX_HAVE_TOXUTIL
@@ -921,6 +925,65 @@ static uint8_t* jni_get_utf8_safe(JNIEnv *env, jstring jstr, size_t max_len, siz
 
 
 
+/* ----------------------------------------------------------------------
+ * Safe file writing: helpers used when the tox save files are written.
+ * They work the same on Android, Linux, macOS and Windows.
+ * ---------------------------------------------------------------------- */
+
+/*
+ * Moves the data of an open file from the OS cache to the storage.
+ * Without this, a power loss right after rename() can leave an empty or
+ * old file on some file systems. Returns true if it worked.
+ */
+static bool jni_sync_file(FILE *f)
+{
+    if (f == NULL)
+    {
+        return false;
+    }
+    if (fflush(f) != 0)
+    {
+        dbg(0, "jni_sync_file:ERROR:fflush failed errno=%d", errno);
+        return false;
+    }
+#ifdef _WIN32
+    if (_commit(_fileno(f)) != 0)
+#else
+    if (fsync(fileno(f)) != 0)
+#endif
+    {
+        dbg(0, "jni_sync_file:ERROR:sync failed errno=%d", errno);
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Moves the directory entry changes (a rename) of this directory to the
+ * storage. Windows has no such call and needs none: there it does nothing.
+ * Errors are only logged, some file systems do not support this.
+ */
+static void jni_sync_dir(const char *dir_path)
+{
+#ifndef _WIN32
+    if (dir_path == NULL)
+    {
+        return;
+    }
+    int fd = open(dir_path, O_RDONLY);
+    if (fd < 0)
+    {
+        dbg(0, "jni_sync_dir:ERROR:open failed errno=%d", errno);
+        return;
+    }
+    if (fsync(fd) != 0)
+    {
+        dbg(0, "jni_sync_dir:ERROR:fsync failed errno=%d", errno);
+    }
+    close(fd);
+#endif
+}
+
 /*
  * return NULL on failure
  */
@@ -1368,6 +1431,9 @@ void update_savedata_file(const Tox *tox, const uint8_t *passphrase, size_t pass
     {
         fwrite((const void *)savedata_enc, size_enc, 1, f);
     }
+
+    // the data must be on the storage before the rename below replaces the old file
+    jni_sync_file(f);
     
     fseek(f, 0, SEEK_END);
     long fsize = ftell(f);
@@ -1394,6 +1460,11 @@ void update_savedata_file(const Tox *tox, const uint8_t *passphrase, size_t pass
 
     int res_rename = rename(full_path_filename_tmp, full_path_filename);
     // dbg(9, "update_savedata_file:rename src=%s dst=%s res=%d", full_path_filename_tmp, full_path_filename, res_rename);
+    if (res_rename == 0)
+    {
+        // make the rename itself survive a power loss
+        jni_sync_dir(app_data_dir);
+    }
     free(savedata);
     free(savedata_enc);
     free(full_path_filename);
