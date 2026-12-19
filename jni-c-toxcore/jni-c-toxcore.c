@@ -1051,6 +1051,221 @@ static bool jni_move_aside_undecryptable(const char *path)
     return moved;
 }
 
+/* ----------------------------------------------------------------------
+ * Passphrase of the tox save files (savedata.tox and its mid file).
+ * Used by the app to check and to change the passphrase while tox is
+ * NOT running. Both files have the same format: one tox_pass_encrypt()
+ * block over the whole file.
+ * ---------------------------------------------------------------------- */
+
+/* results of the savedata passphrase functions, the same numbers are used in Java */
+#define SAVEDATA_PW_RESULT_OK 0
+#define SAVEDATA_PW_RESULT_NO_FILE 1
+#define SAVEDATA_PW_RESULT_NOT_ENCRYPTED 2
+#define SAVEDATA_PW_RESULT_MID_NOT_CHANGED 3
+#define SAVEDATA_PW_RESULT_WRONG_PASSPHRASE (-1)
+#define SAVEDATA_PW_RESULT_IO_ERROR (-2)
+#define SAVEDATA_PW_RESULT_BAD_ARGUMENT (-3)
+#define SAVEDATA_PW_RESULT_TOO_BIG (-4)
+#define SAVEDATA_PW_RESULT_VERIFY_FAILED (-5)
+#define SAVEDATA_PW_RESULT_TOX_RUNNING (-6)
+#define SAVEDATA_PW_RESULT_ENCRYPT_FAILED (-7)
+
+/* a save file bigger than this is not read (they are a few hundred KB) */
+#define SAVEDATA_PW_MAX_FILE_SIZE (64L * 1024L * 1024L)
+/* a longer passphrase is refused (the app uses 44 characters) */
+#define SAVEDATA_PW_MAX_PASSPHRASE_LEN 1024
+/* name ending of the mid file, next to the save file (same as in create_tox()) */
+#define MID_SAVE_FILE_SUFFIX ".mid.save"
+
+/* Zeroes a buffer that held secret data, then frees it. */
+static void jni_pw_free_secret(uint8_t *data, size_t len)
+{
+    if (data == NULL)
+    {
+        return;
+    }
+    if (len > 0)
+    {
+        sodium_memzero(data, len);
+    }
+    free(data);
+}
+
+/*
+ * Reads a whole file into a new buffer (*out_data, the caller frees it).
+ * Returns SAVEDATA_PW_RESULT_OK, _NO_FILE, _IO_ERROR or _TOO_BIG.
+ */
+static int jni_pw_read_file(const char *path, uint8_t **out_data, size_t *out_len)
+{
+    *out_data = NULL;
+    *out_len = 0;
+
+    struct stat st;
+    if (stat(path, &st) != 0)
+    {
+        return SAVEDATA_PW_RESULT_NO_FILE;
+    }
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+    {
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (fseek(f, 0, SEEK_END) != 0)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    long size = ftell(f);
+    if (size < 0)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (size > SAVEDATA_PW_MAX_FILE_SIZE)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_TOO_BIG;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (size == 0)
+    {
+        // an empty file: no data, the caller sees "not encrypted"
+        fclose(f);
+        return SAVEDATA_PW_RESULT_OK;
+    }
+    uint8_t *data = malloc((size_t)size);
+    if (data == NULL)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (fread(data, 1, (size_t)size, f) != (size_t)size)
+    {
+        fclose(f);
+        jni_pw_free_secret(data, (size_t)size);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    fclose(f);
+    *out_data = data;
+    *out_len = (size_t)size;
+    return SAVEDATA_PW_RESULT_OK;
+}
+
+/*
+ * Decrypts the content of a save file into a new buffer (*out_plain, the
+ * caller frees it with jni_pw_free_secret()).
+ * Returns SAVEDATA_PW_RESULT_OK, _NOT_ENCRYPTED, _WRONG_PASSPHRASE or _IO_ERROR.
+ */
+static int jni_pw_decrypt(const uint8_t *enc, size_t enc_len, const uint8_t *passphrase, size_t passphrase_len,
+                          uint8_t **out_plain, size_t *out_plain_len)
+{
+    *out_plain = NULL;
+    *out_plain_len = 0;
+
+    if ((enc == NULL) || (enc_len < TOX_PASS_ENCRYPTION_EXTRA_LENGTH) || (!tox_is_data_encrypted(enc)))
+    {
+        return SAVEDATA_PW_RESULT_NOT_ENCRYPTED;
+    }
+    size_t plain_len = enc_len - TOX_PASS_ENCRYPTION_EXTRA_LENGTH;
+    // at least 1 byte, malloc(0) may return NULL
+    uint8_t *plain = malloc((plain_len > 0) ? plain_len : 1);
+    if (plain == NULL)
+    {
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    TOX_ERR_DECRYPTION error;
+    if (!tox_pass_decrypt(enc, enc_len, passphrase, passphrase_len, plain, &error))
+    {
+        jni_pw_free_secret(plain, plain_len);
+        return SAVEDATA_PW_RESULT_WRONG_PASSPHRASE;
+    }
+    *out_plain = plain;
+    *out_plain_len = plain_len;
+    return SAVEDATA_PW_RESULT_OK;
+}
+
+/*
+ * Checks if a save file can be decrypted with this passphrase.
+ * Returns SAVEDATA_PW_RESULT_OK if it can, otherwise the reason.
+ */
+static int jni_pw_check_file(const char *path, const uint8_t *passphrase, size_t passphrase_len)
+{
+    uint8_t *enc = NULL;
+    size_t enc_len = 0;
+    int res = jni_pw_read_file(path, &enc, &enc_len);
+    if (res != SAVEDATA_PW_RESULT_OK)
+    {
+        return res;
+    }
+    uint8_t *plain = NULL;
+    size_t plain_len = 0;
+    res = jni_pw_decrypt(enc, enc_len, passphrase, passphrase_len, &plain, &plain_len);
+    jni_pw_free_secret(plain, plain_len);
+    free(enc);
+    return res;
+}
+
+/*
+ * Builds the paths of the save file and of its mid file in this directory,
+ * the same way as create_tox() does. Both buffers need MAX_FULL_PATH_LENGTH bytes.
+ * Returns false if a path does not fit.
+ */
+static bool jni_pw_build_paths(const char *dir, char *save_path, char *mid_path)
+{
+#ifdef __MINGW32__
+    int n = snprintf(save_path, (size_t)MAX_FULL_PATH_LENGTH, "%s\\%s", dir, savedata_filename);
+#else
+    int n = snprintf(save_path, (size_t)MAX_FULL_PATH_LENGTH, "%s/%s", dir, savedata_filename);
+#endif
+    if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+    {
+        return false;
+    }
+    n = snprintf(mid_path, (size_t)MAX_FULL_PATH_LENGTH, "%s%s", save_path, MID_SAVE_FILE_SUFFIX);
+    if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+    {
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Copies a Java string the same way as init() and update_savedata_file()
+ * read the passphrase (GetStringUTFChars + strlen), so the bytes are exactly
+ * the same on Android and desktop. The caller frees the copy with
+ * jni_pw_free_secret(). Returns NULL for a null, empty or too long string.
+ */
+static char *jni_pw_copy_string(JNIEnv *env, jstring str_j, size_t *out_len)
+{
+    *out_len = 0;
+    if (str_j == NULL)
+    {
+        return NULL;
+    }
+    const char *s = (*env)->GetStringUTFChars(env, str_j, NULL);
+    if (s == NULL)
+    {
+        return NULL;
+    }
+    size_t len = strlen(s);
+    char *copy = NULL;
+    if ((len > 0) && (len <= SAVEDATA_PW_MAX_PASSPHRASE_LEN))
+    {
+        copy = strdup(s);
+    }
+    (*env)->ReleaseStringUTFChars(env, str_j, s);
+    if (copy != NULL)
+    {
+        *out_len = len;
+    }
+    return copy;
+}
+
 /*
  * return NULL on failure
  */
@@ -1169,7 +1384,7 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
      */
     int n = snprintf(mid_save_filename,
                      (size_t)MAX_FULL_PATH_LENGTH,
-                     "%s.mid.save",
+                     "%s" MID_SAVE_FILE_SUFFIX,
                      full_path_filename);
 
     if (n < 0 || n >= MAX_FULL_PATH_LENGTH) {
@@ -4323,6 +4538,48 @@ Java_com_zoffcc_applications_trifa_MainActivity_update_1savedata_1file(JNIEnv *e
     Java_com_zoffcc_applications_trifa_MainActivity_update_1savedata_1file__real(env, thiz,
                    passphrase_j);
     TRACE_LOGGER();
+}
+
+/*
+ * Checks if savedata.tox in datadir can be decrypted with this passphrase,
+ * without starting tox. Returns SAVEDATA_PW_RESULT_OK if it can, otherwise
+ * the reason (_NO_FILE, _NOT_ENCRYPTED, _WRONG_PASSPHRASE, ...).
+ */
+jint Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase__real(JNIEnv *env,
+        jobject thiz, jstring datadir_j, jstring passphrase_j)
+{
+    size_t dir_len = 0;
+    char *dir = jni_pw_copy_string(env, datadir_j, &dir_len);
+    size_t passphrase_len = 0;
+    char *passphrase = jni_pw_copy_string(env, passphrase_j, &passphrase_len);
+    char *save_path = calloc(1, MAX_FULL_PATH_LENGTH);
+    char *mid_path = calloc(1, MAX_FULL_PATH_LENGTH);
+
+    int res = SAVEDATA_PW_RESULT_BAD_ARGUMENT;
+    if ((dir != NULL) && (passphrase != NULL) && (save_path != NULL) && (mid_path != NULL))
+    {
+        if (jni_pw_build_paths(dir, save_path, mid_path))
+        {
+            res = jni_pw_check_file(save_path, (const uint8_t *)passphrase, passphrase_len);
+        }
+    }
+
+    jni_pw_free_secret((uint8_t *)passphrase, passphrase_len);
+    free(dir);
+    free(save_path);
+    free(mid_path);
+    return (jint)res;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase(JNIEnv *env, jobject thiz,
+        jstring datadir_j, jstring passphrase_j)
+{
+    TRACE_LOGGER();
+    jint res = Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase__real(env, thiz,
+               datadir_j, passphrase_j);
+    TRACE_LOGGER();
+    return res;
 }
 
 void Java_com_zoffcc_applications_trifa_MainActivity_export_1savedata_1file_1unsecure(JNIEnv *env, jobject thiz,
