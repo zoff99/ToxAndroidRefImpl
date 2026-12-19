@@ -325,4 +325,20 @@
     <string name="stats_export_tooltip">Exportar gráfico como imagem de alta resolução</string>
     <string name="layout___toxprofiler_start">Analisador de perfil do Tox</string>
     <string name="layout___delete_messages_files_only">Excluir somente mensagens e arquivos</string>
+    <string name="layout___full_export">Exportar tudo (todos os dados como zip)</string>
+    <string name="layout___full_import">Importar tudo (restaurar todos os dados do arquivo zip)</string>
+    <string name="full_import_confirm_title">Importe completo</string>
+    <string name="full_import_confirm_message">Deseja realmente importar todos os dados?\n\nTUDO atualmente no TRIfA será PERDIDO e substituído com os dados do arquivo zip!\n\nCertifique-se de ter um backup de seus dados atuais.</string>
+    <string name="full_import_confirm2_title">Importação completa - ÚLTIMO AVISO</string>
+    <string name="full_import_confirm2_message">TeM certeza? Todos os amigos, chats, grupos, arquivos e configurações atuais serão substituídos. Isto não pode ser desfeito!</string>
+    <string name="full_import_confirm_ok">Sim, importar tudo</string>
+    <string name="full_import_confirm2_ok">Sim, tenho certeza</string>
+    <string name="full_import_password_title">Importar senha</string>
+    <string name="full_import_password_message">Se o arquivo zip for protegido por senha, insira a senha. Caso contrário, importe sem uma senha.</string>
+    <string name="full_import_password_skip">Importar sem senha</string>
+    <string name="full_import_password_ok">Importar</string>
+    <string name="full_import_error_generic">Falha ao importar:%1$s</string>
+    <string name="full_import_error_invalid">O arquivo zip não é uma exportação completa válida do TRIfA (faltam arquivos necessários).</string>
+    <string name="full_import_error_title">O importe completo FALHOU</string>
+    <string name="full_import_success_title">Importe Completo OK</string>
 </resources>
