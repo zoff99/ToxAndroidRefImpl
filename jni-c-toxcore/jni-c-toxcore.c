@@ -987,7 +987,7 @@ static void jni_sync_dir(const char *dir_path)
 /* name ending of a save file that could not be decrypted, see jni_move_aside_undecryptable() */
 #define UNDECRYPTABLE_SUFFIX ".undecryptable"
 /* at most this many old undecryptable copies are kept: ".undecryptable", ".undecryptable.2" ... */
-#define UNDECRYPTABLE_MAX_COPIES 99
+#define UNDECRYPTABLE_MAX_COPIES 1
 
 /*
  * Renames a save file that can not be decrypted (wrong passphrase or
@@ -1263,7 +1263,6 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
                  * the old one for good. Keep the old files under another name first.
                  */
                 jni_move_aside_undecryptable(full_path_filename);
-                jni_move_aside_undecryptable(mid_save_filename);
                 free(savedata);
                 savedata = NULL;
                 options.savedata_type = TOX_SAVEDATA_TYPE_NONE;
