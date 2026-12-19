@@ -984,6 +984,73 @@ static void jni_sync_dir(const char *dir_path)
 #endif
 }
 
+/* name ending of a save file that could not be decrypted, see jni_move_aside_undecryptable() */
+#define UNDECRYPTABLE_SUFFIX ".undecryptable"
+/* at most this many old undecryptable copies are kept: ".undecryptable", ".undecryptable.2" ... */
+#define UNDECRYPTABLE_MAX_COPIES 99
+
+/*
+ * Renames a save file that can not be decrypted (wrong passphrase or
+ * damaged) to "<name>.undecryptable", or "<name>.undecryptable.2" and so
+ * on if that name is taken. The caller then starts with a new profile,
+ * and the new profile can never overwrite the old one: with the right
+ * passphrase the old profile can still be imported later.
+ * Returns true if the file was moved (or did not exist).
+ */
+static bool jni_move_aside_undecryptable(const char *path)
+{
+    if (path == NULL)
+    {
+        return true;
+    }
+    struct stat st;
+    if (stat(path, &st) != 0)
+    {
+        // no such file: nothing to keep
+        return true;
+    }
+    char *new_path = calloc(1, MAX_FULL_PATH_LENGTH);
+    if (new_path == NULL)
+    {
+        return false;
+    }
+    bool moved = false;
+    for (int copy = 1; copy <= UNDECRYPTABLE_MAX_COPIES; copy++)
+    {
+        int n;
+        if (copy == 1)
+        {
+            n = snprintf(new_path, (size_t)MAX_FULL_PATH_LENGTH, "%s%s", path, UNDECRYPTABLE_SUFFIX);
+        }
+        else
+        {
+            n = snprintf(new_path, (size_t)MAX_FULL_PATH_LENGTH, "%s%s.%d", path, UNDECRYPTABLE_SUFFIX, copy);
+        }
+        if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+        {
+            break;
+        }
+        if (stat(new_path, &st) == 0)
+        {
+            // this name is taken by an older copy, try the next one
+            continue;
+        }
+        if (rename(path, new_path) == 0)
+        {
+            moved = true;
+            jni_sync_dir(app_data_dir);
+            dbg(0, "jni_move_aside_undecryptable:kept the old file as copy %d", copy);
+        }
+        else
+        {
+            dbg(0, "jni_move_aside_undecryptable:ERROR:rename failed errno=%d", errno);
+        }
+        break;
+    }
+    free(new_path);
+    return moved;
+}
+
 /*
  * return NULL on failure
  */
@@ -1191,6 +1258,12 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
                  * which would cause a Heap Out-Of-Bounds read inside tox_new!
                  */
                 dbg(0, "create_tox:ERROR:tox_pass_decrypt failed (error=%d)", error2);
+                /*
+                 * A new profile is created below, and the next save would overwrite
+                 * the old one for good. Keep the old files under another name first.
+                 */
+                jni_move_aside_undecryptable(full_path_filename);
+                jni_move_aside_undecryptable(mid_save_filename);
                 free(savedata);
                 savedata = NULL;
                 options.savedata_type = TOX_SAVEDATA_TYPE_NONE;
