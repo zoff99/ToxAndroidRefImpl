@@ -1322,6 +1322,70 @@ cleanup:
 }
 
 /*
+ * Name endings of files next to savedata.tox and its mid file that can hold
+ * an older copy of them: the temp file of a normal save (".tmp", the same
+ * for the mid file in toxcore), the temp file of an interrupted passphrase
+ * change, and the "*.undecryptable" copies an earlier build made.
+ */
+static const char *SAVEDATA_LEFTOVER_ENDINGS[] = {".tmp", SAVEDATA_PW_TMP_SUFFIX, ".undecryptable"};
+#define SAVEDATA_LEFTOVER_ENDING_COUNT (sizeof(SAVEDATA_LEFTOVER_ENDINGS) / sizeof(SAVEDATA_LEFTOVER_ENDINGS[0]))
+
+/*
+ * Removes the leftover copies (see SAVEDATA_LEFTOVER_ENDINGS) of one file,
+ * so that after a passphrase change no copy with the old passphrase stays.
+ * A leftover is only removed while the file itself exists: on Windows a
+ * save deletes the file before the rename, so for a moment the temp file
+ * can be the only copy. Returns how many files were removed.
+ */
+static int jni_pw_remove_leftovers_of(const char *path)
+{
+    struct stat st;
+    if ((path == NULL) || (stat(path, &st) != 0))
+    {
+        return 0;
+    }
+    char *leftover = calloc(1, MAX_FULL_PATH_LENGTH);
+    if (leftover == NULL)
+    {
+        return 0;
+    }
+    int removed = 0;
+    for (size_t i = 0; i < SAVEDATA_LEFTOVER_ENDING_COUNT; i++)
+    {
+        int n = snprintf(leftover, (size_t)MAX_FULL_PATH_LENGTH, "%s%s", path, SAVEDATA_LEFTOVER_ENDINGS[i]);
+        if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+        {
+            continue;
+        }
+        if (stat(leftover, &st) != 0)
+        {
+            continue;
+        }
+        if (remove(leftover) == 0)
+        {
+            removed++;
+        }
+        else
+        {
+            dbg(0, "jni_pw_remove_leftovers_of:ERROR:remove failed errno=%d", errno);
+        }
+    }
+    free(leftover);
+    return removed;
+}
+
+/* Removes the leftover copies of the save file and of the mid file, then syncs the directory. */
+static void jni_pw_remove_leftovers(const char *dir, const char *save_path, const char *mid_path)
+{
+    int removed = jni_pw_remove_leftovers_of(save_path) + jni_pw_remove_leftovers_of(mid_path);
+    if (removed > 0)
+    {
+        dbg(0, "jni_pw_remove_leftovers:removed %d old file(s)", removed);
+        jni_sync_dir(dir);
+    }
+}
+
+/*
  * Builds the paths of the save file and of its mid file in this directory,
  * the same way as create_tox() does. Both buffers need MAX_FULL_PATH_LENGTH bytes.
  * Returns false if a path does not fit.
@@ -4707,6 +4771,9 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase
  * from old to new. Only allowed while tox is NOT running (tox would save
  * again with its own passphrase). The save file is changed first: if that
  * fails, nothing was changed. Safe to call again after an interruption.
+ * First it removes every leftover older copy of both files (temp files),
+ * so afterwards no file with the old passphrase is left. With old == new
+ * it only does that cleanup.
  * Returns SAVEDATA_PW_RESULT_OK, _NO_FILE, _NOT_ENCRYPTED,
  * _MID_NOT_CHANGED (the profile was changed, only the mid file was not:
  * it is just a cache) or an error (negative).
@@ -4733,6 +4800,8 @@ jint Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1change_1pass
     {
         if (jni_pw_build_paths(dir, save_path, mid_path))
         {
+            // no older copy (temp file of a save, of an interrupted change, ...) may keep the old passphrase
+            jni_pw_remove_leftovers(dir, save_path, mid_path);
             // the profile first: it holds the Tox ID
             res = jni_pw_change_file(save_path, dir, (const uint8_t *)old_pass, old_len,
                                      (const uint8_t *)new_pass, new_len);
