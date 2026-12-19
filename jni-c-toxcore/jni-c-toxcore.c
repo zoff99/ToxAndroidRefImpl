@@ -37,6 +37,10 @@
 #include <fcntl.h>
 #include <errno.h>
 
+#ifdef _WIN32
+#include <io.h> /* _commit() and _fileno(), see jni_sync_file() */
+#endif
+
 #include <tox/tox.h>
 
 #ifdef TOX_HAVE_TOXUTIL
@@ -921,6 +925,522 @@ static uint8_t* jni_get_utf8_safe(JNIEnv *env, jstring jstr, size_t max_len, siz
 
 
 
+/* ----------------------------------------------------------------------
+ * Safe file writing: helpers used when the tox save files are written.
+ * They work the same on Android, Linux, macOS and Windows.
+ * ---------------------------------------------------------------------- */
+
+/*
+ * Moves the data of an open file from the OS cache to the storage.
+ * Without this, a power loss right after rename() can leave an empty or
+ * old file on some file systems. Returns true if it worked.
+ */
+static bool jni_sync_file(FILE *f)
+{
+    if (f == NULL)
+    {
+        return false;
+    }
+    if (fflush(f) != 0)
+    {
+        dbg(0, "jni_sync_file:ERROR:fflush failed errno=%d", errno);
+        return false;
+    }
+#ifdef _WIN32
+    if (_commit(_fileno(f)) != 0)
+#else
+    if (fsync(fileno(f)) != 0)
+#endif
+    {
+        dbg(0, "jni_sync_file:ERROR:sync failed errno=%d", errno);
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Moves the directory entry changes (a rename) of this directory to the
+ * storage. Windows has no such call and needs none: there it does nothing.
+ * Errors are only logged, some file systems do not support this.
+ */
+static void jni_sync_dir(const char *dir_path)
+{
+#ifndef _WIN32
+    if (dir_path == NULL)
+    {
+        return;
+    }
+    int fd = open(dir_path, O_RDONLY);
+    if (fd < 0)
+    {
+        dbg(0, "jni_sync_dir:ERROR:open failed errno=%d", errno);
+        return;
+    }
+    if (fsync(fd) != 0)
+    {
+        dbg(0, "jni_sync_dir:ERROR:fsync failed errno=%d", errno);
+    }
+    close(fd);
+#endif
+}
+
+/*
+ * True while the running profile is NOT the one in savedata.tox: the file
+ * exists but could not be decrypted (wrong passphrase or damaged). Then tox
+ * runs with a new, temporary profile, and update_savedata_file() must never
+ * write that over the real profile. No copy of the file is made: it simply
+ * stays as it is, and opens again with the right passphrase.
+ * Set in create_tox() before any thread runs, read by update_savedata_file().
+ */
+static volatile bool savedata_write_blocked = false;
+
+/* ----------------------------------------------------------------------
+ * Passphrase of the tox save files (savedata.tox and its mid file).
+ * Used by the app to check and to change the passphrase while tox is
+ * NOT running. Both files have the same format: one tox_pass_encrypt()
+ * block over the whole file.
+ * ---------------------------------------------------------------------- */
+
+/* results of the savedata passphrase functions, the same numbers are used in Java */
+#define SAVEDATA_PW_RESULT_OK 0
+#define SAVEDATA_PW_RESULT_NO_FILE 1
+#define SAVEDATA_PW_RESULT_NOT_ENCRYPTED 2
+#define SAVEDATA_PW_RESULT_MID_NOT_CHANGED 3
+#define SAVEDATA_PW_RESULT_WRONG_PASSPHRASE (-1)
+#define SAVEDATA_PW_RESULT_IO_ERROR (-2)
+#define SAVEDATA_PW_RESULT_BAD_ARGUMENT (-3)
+#define SAVEDATA_PW_RESULT_TOO_BIG (-4)
+#define SAVEDATA_PW_RESULT_VERIFY_FAILED (-5)
+#define SAVEDATA_PW_RESULT_TOX_RUNNING (-6)
+#define SAVEDATA_PW_RESULT_ENCRYPT_FAILED (-7)
+
+/* a save file bigger than this is not read (they are a few hundred KB) */
+#define SAVEDATA_PW_MAX_FILE_SIZE (64L * 1024L * 1024L)
+/* a longer passphrase is refused (the app uses 44 characters) */
+#define SAVEDATA_PW_MAX_PASSPHRASE_LEN 1024
+/* name ending of the mid file, next to the save file (same as in create_tox()) */
+#define MID_SAVE_FILE_SUFFIX ".mid.save"
+/* name ending of the new file while a passphrase change writes it */
+#define SAVEDATA_PW_TMP_SUFFIX ".pwchange.tmp"
+
+#ifdef _WIN32
+/*
+ * Windows rename() can not replace an existing file, MoveFileExA() can, in
+ * one step. It is declared here (exactly as in windows.h) instead of
+ * including windows.h, whose many macros could clash with names in this file.
+ */
+#define JNI_MOVEFILE_REPLACE_EXISTING 0x00000001
+#define JNI_MOVEFILE_WRITE_THROUGH 0x00000008
+__declspec(dllimport) int __stdcall MoveFileExA(const char *existing_file_name, const char *new_file_name,
+        unsigned long flags);
+#endif
+
+/* Zeroes a buffer that held secret data, then frees it. */
+static void jni_pw_free_secret(uint8_t *data, size_t len)
+{
+    if (data == NULL)
+    {
+        return;
+    }
+    if (len > 0)
+    {
+        sodium_memzero(data, len);
+    }
+    free(data);
+}
+
+/*
+ * Reads a whole file into a new buffer (*out_data, the caller frees it).
+ * Returns SAVEDATA_PW_RESULT_OK, _NO_FILE, _IO_ERROR or _TOO_BIG.
+ */
+static int jni_pw_read_file(const char *path, uint8_t **out_data, size_t *out_len)
+{
+    *out_data = NULL;
+    *out_len = 0;
+
+    struct stat st;
+    if (stat(path, &st) != 0)
+    {
+        return SAVEDATA_PW_RESULT_NO_FILE;
+    }
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+    {
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (fseek(f, 0, SEEK_END) != 0)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    long size = ftell(f);
+    if (size < 0)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (size > SAVEDATA_PW_MAX_FILE_SIZE)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_TOO_BIG;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (size == 0)
+    {
+        // an empty file: no data, the caller sees "not encrypted"
+        fclose(f);
+        return SAVEDATA_PW_RESULT_OK;
+    }
+    uint8_t *data = malloc((size_t)size);
+    if (data == NULL)
+    {
+        fclose(f);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    if (fread(data, 1, (size_t)size, f) != (size_t)size)
+    {
+        fclose(f);
+        jni_pw_free_secret(data, (size_t)size);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    fclose(f);
+    *out_data = data;
+    *out_len = (size_t)size;
+    return SAVEDATA_PW_RESULT_OK;
+}
+
+/*
+ * Decrypts the content of a save file into a new buffer (*out_plain, the
+ * caller frees it with jni_pw_free_secret()).
+ * Returns SAVEDATA_PW_RESULT_OK, _NOT_ENCRYPTED, _WRONG_PASSPHRASE or _IO_ERROR.
+ */
+static int jni_pw_decrypt(const uint8_t *enc, size_t enc_len, const uint8_t *passphrase, size_t passphrase_len,
+                          uint8_t **out_plain, size_t *out_plain_len)
+{
+    *out_plain = NULL;
+    *out_plain_len = 0;
+
+    if ((enc == NULL) || (enc_len < TOX_PASS_ENCRYPTION_EXTRA_LENGTH) || (!tox_is_data_encrypted(enc)))
+    {
+        return SAVEDATA_PW_RESULT_NOT_ENCRYPTED;
+    }
+    size_t plain_len = enc_len - TOX_PASS_ENCRYPTION_EXTRA_LENGTH;
+    // at least 1 byte, malloc(0) may return NULL
+    uint8_t *plain = malloc((plain_len > 0) ? plain_len : 1);
+    if (plain == NULL)
+    {
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    TOX_ERR_DECRYPTION error;
+    if (!tox_pass_decrypt(enc, enc_len, passphrase, passphrase_len, plain, &error))
+    {
+        jni_pw_free_secret(plain, plain_len);
+        return SAVEDATA_PW_RESULT_WRONG_PASSPHRASE;
+    }
+    *out_plain = plain;
+    *out_plain_len = plain_len;
+    return SAVEDATA_PW_RESULT_OK;
+}
+
+/*
+ * Checks if a save file can be decrypted with this passphrase.
+ * Returns SAVEDATA_PW_RESULT_OK if it can, otherwise the reason.
+ */
+static int jni_pw_check_file(const char *path, const uint8_t *passphrase, size_t passphrase_len)
+{
+    uint8_t *enc = NULL;
+    size_t enc_len = 0;
+    int res = jni_pw_read_file(path, &enc, &enc_len);
+    if (res != SAVEDATA_PW_RESULT_OK)
+    {
+        return res;
+    }
+    uint8_t *plain = NULL;
+    size_t plain_len = 0;
+    res = jni_pw_decrypt(enc, enc_len, passphrase, passphrase_len, &plain, &plain_len);
+    jni_pw_free_secret(plain, plain_len);
+    free(enc);
+    return res;
+}
+
+/*
+ * Replaces the file "to" with the file "from" in one step: afterwards "to"
+ * is either the old or the new file, never missing or half written.
+ * Returns true if it worked.
+ */
+static bool jni_pw_replace_file(const char *from, const char *to)
+{
+#ifdef _WIN32
+    return (MoveFileExA(from, to, JNI_MOVEFILE_REPLACE_EXISTING | JNI_MOVEFILE_WRITE_THROUGH) != 0);
+#else
+    return (rename(from, to) == 0);
+#endif
+}
+
+/*
+ * Writes data to a new file and syncs it to the storage.
+ * Returns SAVEDATA_PW_RESULT_OK or _IO_ERROR (then the file is removed again).
+ */
+static int jni_pw_write_new_file(const char *path, const uint8_t *data, size_t len)
+{
+    FILE *f = fopen(path, "wb");
+    if (f == NULL)
+    {
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    bool ok = (fwrite(data, len, 1, f) == 1);
+    if (ok)
+    {
+        ok = jni_sync_file(f);
+    }
+    if (fclose(f) != 0)
+    {
+        ok = false;
+    }
+    if (!ok)
+    {
+        remove(path);
+        return SAVEDATA_PW_RESULT_IO_ERROR;
+    }
+    return SAVEDATA_PW_RESULT_OK;
+}
+
+/*
+ * Changes the passphrase of one save file from old to new:
+ *   1. decrypt with the old passphrase
+ *   2. encrypt with the new passphrase into "<file>.pwchange.tmp" and sync it
+ *   3. read that file back and check that it decrypts to the same data
+ *   4. replace the file with it in one step, then sync the directory
+ * The file is never half changed: it is either the old or the new one.
+ * It is safe to call again after an interruption: a file that already
+ * opens with the new passphrase is left as it is.
+ * Returns SAVEDATA_PW_RESULT_OK (also for "already new"), _NO_FILE,
+ * _NOT_ENCRYPTED (left as it is) or an error (negative).
+ */
+static int jni_pw_change_file(const char *path, const char *dir,
+                              const uint8_t *old_pass, size_t old_pass_len,
+                              const uint8_t *new_pass, size_t new_pass_len)
+{
+    uint8_t *enc = NULL;
+    size_t enc_len = 0;
+    uint8_t *plain = NULL;
+    size_t plain_len = 0;
+    uint8_t *new_enc = NULL;
+    size_t new_enc_len = 0;
+    uint8_t *check_enc = NULL;
+    size_t check_enc_len = 0;
+    uint8_t *check_plain = NULL;
+    size_t check_plain_len = 0;
+    char *tmp_path = NULL;
+
+    int res = jni_pw_read_file(path, &enc, &enc_len);
+    if (res != SAVEDATA_PW_RESULT_OK)
+    {
+        goto cleanup;
+    }
+
+    // already changed (for example by a run that was interrupted later)?
+    res = jni_pw_decrypt(enc, enc_len, new_pass, new_pass_len, &plain, &plain_len);
+    if ((res == SAVEDATA_PW_RESULT_OK) || (res == SAVEDATA_PW_RESULT_NOT_ENCRYPTED))
+    {
+        goto cleanup;
+    }
+
+    // 1. decrypt with the old passphrase
+    res = jni_pw_decrypt(enc, enc_len, old_pass, old_pass_len, &plain, &plain_len);
+    if (res != SAVEDATA_PW_RESULT_OK)
+    {
+        goto cleanup;
+    }
+
+    // 2. encrypt with the new passphrase and write the new file next to the old one
+    new_enc_len = plain_len + TOX_PASS_ENCRYPTION_EXTRA_LENGTH;
+    new_enc = malloc(new_enc_len);
+    tmp_path = calloc(1, MAX_FULL_PATH_LENGTH);
+    if ((new_enc == NULL) || (tmp_path == NULL))
+    {
+        res = SAVEDATA_PW_RESULT_IO_ERROR;
+        goto cleanup;
+    }
+    TOX_ERR_ENCRYPTION enc_error;
+    if (!tox_pass_encrypt(plain, plain_len, new_pass, new_pass_len, new_enc, &enc_error))
+    {
+        dbg(0, "jni_pw_change_file:ERROR:encryption failed error=%d", (int)enc_error);
+        res = SAVEDATA_PW_RESULT_ENCRYPT_FAILED;
+        goto cleanup;
+    }
+    int n = snprintf(tmp_path, (size_t)MAX_FULL_PATH_LENGTH, "%s%s", path, SAVEDATA_PW_TMP_SUFFIX);
+    if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+    {
+        res = SAVEDATA_PW_RESULT_BAD_ARGUMENT;
+        goto cleanup;
+    }
+    res = jni_pw_write_new_file(tmp_path, new_enc, new_enc_len);
+    if (res != SAVEDATA_PW_RESULT_OK)
+    {
+        goto cleanup;
+    }
+
+    // 3. read the new file back and check it, before the old one is replaced
+    res = jni_pw_read_file(tmp_path, &check_enc, &check_enc_len);
+    if (res == SAVEDATA_PW_RESULT_OK)
+    {
+        res = jni_pw_decrypt(check_enc, check_enc_len, new_pass, new_pass_len, &check_plain, &check_plain_len);
+    }
+    if ((res != SAVEDATA_PW_RESULT_OK) || (check_plain_len != plain_len)
+            || (memcmp(check_plain, plain, plain_len) != 0))
+    {
+        dbg(0, "jni_pw_change_file:ERROR:the new file did not check out");
+        remove(tmp_path);
+        res = SAVEDATA_PW_RESULT_VERIFY_FAILED;
+        goto cleanup;
+    }
+
+    // 4. replace the old file in one step
+    if (!jni_pw_replace_file(tmp_path, path))
+    {
+        dbg(0, "jni_pw_change_file:ERROR:replace failed errno=%d", errno);
+        remove(tmp_path);
+        res = SAVEDATA_PW_RESULT_IO_ERROR;
+        goto cleanup;
+    }
+    jni_sync_dir(dir);
+    res = SAVEDATA_PW_RESULT_OK;
+
+cleanup:
+    jni_pw_free_secret(plain, plain_len);
+    jni_pw_free_secret(check_plain, check_plain_len);
+    free(enc);
+    free(new_enc);
+    free(check_enc);
+    free(tmp_path);
+    return res;
+}
+
+/*
+ * Name endings of files next to savedata.tox and its mid file that can hold
+ * an older copy of them: the temp file of a normal save (".tmp", the same
+ * for the mid file in toxcore), the temp file of an interrupted passphrase
+ * change, and the "*.undecryptable" copies an earlier build made.
+ */
+static const char *SAVEDATA_LEFTOVER_ENDINGS[] = {".tmp", SAVEDATA_PW_TMP_SUFFIX, ".undecryptable"};
+#define SAVEDATA_LEFTOVER_ENDING_COUNT (sizeof(SAVEDATA_LEFTOVER_ENDINGS) / sizeof(SAVEDATA_LEFTOVER_ENDINGS[0]))
+
+/*
+ * Removes the leftover copies (see SAVEDATA_LEFTOVER_ENDINGS) of one file,
+ * so that after a passphrase change no copy with the old passphrase stays.
+ * A leftover is only removed while the file itself exists: on Windows a
+ * save deletes the file before the rename, so for a moment the temp file
+ * can be the only copy. Returns how many files were removed.
+ */
+static int jni_pw_remove_leftovers_of(const char *path)
+{
+    struct stat st;
+    if ((path == NULL) || (stat(path, &st) != 0))
+    {
+        return 0;
+    }
+    char *leftover = calloc(1, MAX_FULL_PATH_LENGTH);
+    if (leftover == NULL)
+    {
+        return 0;
+    }
+    int removed = 0;
+    for (size_t i = 0; i < SAVEDATA_LEFTOVER_ENDING_COUNT; i++)
+    {
+        int n = snprintf(leftover, (size_t)MAX_FULL_PATH_LENGTH, "%s%s", path, SAVEDATA_LEFTOVER_ENDINGS[i]);
+        if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+        {
+            continue;
+        }
+        if (stat(leftover, &st) != 0)
+        {
+            continue;
+        }
+        if (remove(leftover) == 0)
+        {
+            removed++;
+        }
+        else
+        {
+            dbg(0, "jni_pw_remove_leftovers_of:ERROR:remove failed errno=%d", errno);
+        }
+    }
+    free(leftover);
+    return removed;
+}
+
+/* Removes the leftover copies of the save file and of the mid file, then syncs the directory. */
+static void jni_pw_remove_leftovers(const char *dir, const char *save_path, const char *mid_path)
+{
+    int removed = jni_pw_remove_leftovers_of(save_path) + jni_pw_remove_leftovers_of(mid_path);
+    if (removed > 0)
+    {
+        dbg(0, "jni_pw_remove_leftovers:removed %d old file(s)", removed);
+        jni_sync_dir(dir);
+    }
+}
+
+/*
+ * Builds the paths of the save file and of its mid file in this directory,
+ * the same way as create_tox() does. Both buffers need MAX_FULL_PATH_LENGTH bytes.
+ * Returns false if a path does not fit.
+ */
+static bool jni_pw_build_paths(const char *dir, char *save_path, char *mid_path)
+{
+#ifdef __MINGW32__
+    int n = snprintf(save_path, (size_t)MAX_FULL_PATH_LENGTH, "%s\\%s", dir, savedata_filename);
+#else
+    int n = snprintf(save_path, (size_t)MAX_FULL_PATH_LENGTH, "%s/%s", dir, savedata_filename);
+#endif
+    if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+    {
+        return false;
+    }
+    n = snprintf(mid_path, (size_t)MAX_FULL_PATH_LENGTH, "%s%s", save_path, MID_SAVE_FILE_SUFFIX);
+    if ((n < 0) || (n >= MAX_FULL_PATH_LENGTH))
+    {
+        return false;
+    }
+    return true;
+}
+
+/*
+ * Copies a Java string the same way as init() and update_savedata_file()
+ * read the passphrase (GetStringUTFChars + strlen), so the bytes are exactly
+ * the same on Android and desktop. The caller frees the copy with
+ * jni_pw_free_secret(). Returns NULL for a null, empty or too long string.
+ */
+static char *jni_pw_copy_string(JNIEnv *env, jstring str_j, size_t *out_len)
+{
+    *out_len = 0;
+    if (str_j == NULL)
+    {
+        return NULL;
+    }
+    const char *s = (*env)->GetStringUTFChars(env, str_j, NULL);
+    if (s == NULL)
+    {
+        return NULL;
+    }
+    size_t len = strlen(s);
+    char *copy = NULL;
+    if ((len > 0) && (len <= SAVEDATA_PW_MAX_PASSPHRASE_LEN))
+    {
+        copy = strdup(s);
+    }
+    (*env)->ReleaseStringUTFChars(env, str_j, s);
+    if (copy != NULL)
+    {
+        *out_len = len;
+    }
+    return copy;
+}
+
 /*
  * return NULL on failure
  */
@@ -1039,7 +1559,7 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
      */
     int n = snprintf(mid_save_filename,
                      (size_t)MAX_FULL_PATH_LENGTH,
-                     "%s.mid.save",
+                     "%s" MID_SAVE_FILE_SUFFIX,
                      full_path_filename);
 
     if (n < 0 || n >= MAX_FULL_PATH_LENGTH) {
@@ -1052,6 +1572,8 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
     }
 
     dbg(9, "create_tox:1009");
+    // a new start: the profile on disk is the one that runs, unless decrypting fails below
+    savedata_write_blocked = false;
     FILE *f = fopen(full_path_filename, "rb");
 
     if(f)
@@ -1128,6 +1650,11 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
                  * which would cause a Heap Out-Of-Bounds read inside tox_new!
                  */
                 dbg(0, "create_tox:ERROR:tox_pass_decrypt failed (error=%d)", error2);
+                /*
+                 * A new, temporary profile is created below. It must never be saved:
+                 * that would overwrite the real profile in savedata.tox for good.
+                 */
+                savedata_write_blocked = true;
                 free(savedata);
                 savedata = NULL;
                 options.savedata_type = TOX_SAVEDATA_TYPE_NONE;
@@ -1227,6 +1754,13 @@ void update_savedata_file(const Tox *tox, const uint8_t *passphrase, size_t pass
     if (tox == NULL)
     {
         dbg(9, "update_savedata_file:ERROR:tox ptr is NULL");
+        return;
+    }
+
+    if (savedata_write_blocked)
+    {
+        // the running profile is a temporary one: never write it over the real one (also not the mid file)
+        dbg(0, "update_savedata_file:NOT saving, savedata.tox could not be decrypted at the start");
         return;
     }
 
@@ -1368,6 +1902,9 @@ void update_savedata_file(const Tox *tox, const uint8_t *passphrase, size_t pass
     {
         fwrite((const void *)savedata_enc, size_enc, 1, f);
     }
+
+    // the data must be on the storage before the rename below replaces the old file
+    jni_sync_file(f);
     
     fseek(f, 0, SEEK_END);
     long fsize = ftell(f);
@@ -1394,6 +1931,11 @@ void update_savedata_file(const Tox *tox, const uint8_t *passphrase, size_t pass
 
     int res_rename = rename(full_path_filename_tmp, full_path_filename);
     // dbg(9, "update_savedata_file:rename src=%s dst=%s res=%d", full_path_filename_tmp, full_path_filename, res_rename);
+    if (res_rename == 0)
+    {
+        // make the rename itself survive a power loss
+        jni_sync_dir(app_data_dir);
+    }
     free(savedata);
     free(savedata_enc);
     free(full_path_filename);
@@ -4180,6 +4722,119 @@ Java_com_zoffcc_applications_trifa_MainActivity_update_1savedata_1file(JNIEnv *e
     Java_com_zoffcc_applications_trifa_MainActivity_update_1savedata_1file__real(env, thiz,
                    passphrase_j);
     TRACE_LOGGER();
+}
+
+/*
+ * Checks if savedata.tox in datadir can be decrypted with this passphrase,
+ * without starting tox. Returns SAVEDATA_PW_RESULT_OK if it can, otherwise
+ * the reason (_NO_FILE, _NOT_ENCRYPTED, _WRONG_PASSPHRASE, ...).
+ */
+jint Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase__real(JNIEnv *env,
+        jobject thiz, jstring datadir_j, jstring passphrase_j)
+{
+    size_t dir_len = 0;
+    char *dir = jni_pw_copy_string(env, datadir_j, &dir_len);
+    size_t passphrase_len = 0;
+    char *passphrase = jni_pw_copy_string(env, passphrase_j, &passphrase_len);
+    char *save_path = calloc(1, MAX_FULL_PATH_LENGTH);
+    char *mid_path = calloc(1, MAX_FULL_PATH_LENGTH);
+
+    int res = SAVEDATA_PW_RESULT_BAD_ARGUMENT;
+    if ((dir != NULL) && (passphrase != NULL) && (save_path != NULL) && (mid_path != NULL))
+    {
+        if (jni_pw_build_paths(dir, save_path, mid_path))
+        {
+            res = jni_pw_check_file(save_path, (const uint8_t *)passphrase, passphrase_len);
+        }
+    }
+
+    jni_pw_free_secret((uint8_t *)passphrase, passphrase_len);
+    free(dir);
+    free(save_path);
+    free(mid_path);
+    return (jint)res;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase(JNIEnv *env, jobject thiz,
+        jstring datadir_j, jstring passphrase_j)
+{
+    TRACE_LOGGER();
+    jint res = Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1check_1passphrase__real(env, thiz,
+               datadir_j, passphrase_j);
+    TRACE_LOGGER();
+    return res;
+}
+
+/*
+ * Changes the passphrase of savedata.tox and of its mid file in datadir
+ * from old to new. Only allowed while tox is NOT running (tox would save
+ * again with its own passphrase). The save file is changed first: if that
+ * fails, nothing was changed. Safe to call again after an interruption.
+ * First it removes every leftover older copy of both files (temp files),
+ * so afterwards no file with the old passphrase is left. With old == new
+ * it only does that cleanup.
+ * Returns SAVEDATA_PW_RESULT_OK, _NO_FILE, _NOT_ENCRYPTED,
+ * _MID_NOT_CHANGED (the profile was changed, only the mid file was not:
+ * it is just a cache) or an error (negative).
+ */
+jint Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1change_1passphrase__real(JNIEnv *env,
+        jobject thiz, jstring datadir_j, jstring old_passphrase_j, jstring new_passphrase_j)
+{
+    if (tox_global != NULL)
+    {
+        return (jint)SAVEDATA_PW_RESULT_TOX_RUNNING;
+    }
+
+    size_t dir_len = 0;
+    char *dir = jni_pw_copy_string(env, datadir_j, &dir_len);
+    size_t old_len = 0;
+    char *old_pass = jni_pw_copy_string(env, old_passphrase_j, &old_len);
+    size_t new_len = 0;
+    char *new_pass = jni_pw_copy_string(env, new_passphrase_j, &new_len);
+    char *save_path = calloc(1, MAX_FULL_PATH_LENGTH);
+    char *mid_path = calloc(1, MAX_FULL_PATH_LENGTH);
+
+    int res = SAVEDATA_PW_RESULT_BAD_ARGUMENT;
+    if ((dir != NULL) && (old_pass != NULL) && (new_pass != NULL) && (save_path != NULL) && (mid_path != NULL))
+    {
+        if (jni_pw_build_paths(dir, save_path, mid_path))
+        {
+            // no older copy (temp file of a save, of an interrupted change, ...) may keep the old passphrase
+            jni_pw_remove_leftovers(dir, save_path, mid_path);
+            // the profile first: it holds the Tox ID
+            res = jni_pw_change_file(save_path, dir, (const uint8_t *)old_pass, old_len,
+                                     (const uint8_t *)new_pass, new_len);
+            if (res >= 0)
+            {
+                int mid_res = jni_pw_change_file(mid_path, dir, (const uint8_t *)old_pass, old_len,
+                                                 (const uint8_t *)new_pass, new_len);
+                if (mid_res < 0)
+                {
+                    dbg(0, "tox_savedata_change_passphrase:mid file not changed res=%d", mid_res);
+                    res = SAVEDATA_PW_RESULT_MID_NOT_CHANGED;
+                }
+            }
+        }
+    }
+
+    jni_pw_free_secret((uint8_t *)old_pass, old_len);
+    jni_pw_free_secret((uint8_t *)new_pass, new_len);
+    free(dir);
+    free(save_path);
+    free(mid_path);
+    return (jint)res;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1change_1passphrase(JNIEnv *env, jobject thiz,
+        jstring datadir_j, jstring old_passphrase_j, jstring new_passphrase_j)
+{
+    TRACE_LOGGER();
+    jint res = Java_com_zoffcc_applications_trifa_MainActivity_tox_1savedata_1change_1passphrase__real(env, thiz,
+               datadir_j, old_passphrase_j, new_passphrase_j);
+    TRACE_LOGGER();
+    return res;
 }
 
 void Java_com_zoffcc_applications_trifa_MainActivity_export_1savedata_1file_1unsecure(JNIEnv *env, jobject thiz,
