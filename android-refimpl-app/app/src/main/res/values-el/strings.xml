@@ -14,35 +14,25 @@
     <string name="pref_title_conference_show_system_messages">Μηνύματα συστήματος</string>
     <string name="pref_description_set_fps">προσπαθήστε να ορίσετε 15fps ρυθμό καρέ βίντεο, αυτό μπορεί να επιφέρει σφάλμα σε ορισμένα τηλέφωνα</string>
     <string name="pref_title_set_fps">ορισμός fps</string>
-    <string name="pref_description_use_push_service">ΠΡΟΕΙΔΟΠΟΙΗΣΗ: Αυτό θα χρησιμοποιήσει το Google FCM ή το Unified Push για εξοικονόμηση μπαταρίας και εύρους ζώνης.
-\nΗ εφαρμογή θα πραγματοποιεί συνδέσεις HTTPS: σε ορισμένους διακομιστές PUSH απευθείας (όχι μέσω Tox).
-\nΕνεργοποιήστε το μόνο αν το αποδέχεστε αυτό.
-\nΑυτή η λειτουργία χρειάζεται την εφαρμογή Tox Push Message App εγκατεστημένη.</string>
+    <string name="pref_description_use_push_service">ΠΡΟΕΙΔΟΠΟΙΗΣΗ: Αυτό θα χρησιμοποιήσει το Google FCM ή το Unified Push για εξοικονόμηση μπαταρίας και εύρους ζώνης. \nΗ εφαρμογή θα πραγματοποιεί συνδέσεις HTTPS: σε ορισμένους διακομιστές PUSH απευθείας (όχι μέσω Tox). \nΕνεργοποιήστε το μόνο αν το αποδέχεστε αυτό. \nΑυτή η λειτουργία χρειάζεται την εφαρμογή Tox Push Message App εγκατεστημένη.</string>
     <string name="pref_title_use_push_service">Χρήση της υπηρεσίας Push</string>
     <string name="pref_description_compact_chatlist">Εμφάνιση Chatmessage πιο συμπαγής εξοικονόμηση χώρου</string>
     <string name="pref_title_compact_chatlist">Συμπτύξτε τη λίστα συνομιλίας</string>
-    <string name="pref_description_window_security">Η ενεργοποίηση αυτής της ρύθμισης προσθέτει το FLAG_SECURE στις Δραστηριότητες.
-\nΑποτρέπει τα στιγμιότυπα οθόνης και την καταγραφή οθόνης και την προβολή περιεχομένου στην προεπισκόπηση ανακλήσεων</string>
+    <string name="pref_description_window_security">Η ενεργοποίηση αυτής της ρύθμισης προσθέτει το FLAG_SECURE στις Δραστηριότητες. \nΑποτρέπει τα στιγμιότυπα οθόνης και την καταγραφή οθόνης και την προβολή περιεχομένου στην προεπισκόπηση ανακλήσεων</string>
     <string name="pref_title_window_security">Αποτροπή λήψης στιγμιότυπου οθόνης</string>
-    <string name="pref_description_start_on_boot">έναρξη της εφαρμογής μετά την εκκίνηση.
-\nΗ Google δεν το επιτρέπει πλέον αυτό ξεκινώντας από το Android 10</string>
+    <string name="pref_description_start_on_boot">έναρξη της εφαρμογής μετά την εκκίνηση. \nΗ Google δεν το επιτρέπει πλέον αυτό ξεκινώντας από το Android 10</string>
     <string name="pref_title_start_on_boot">εκκίνηση κατά την εκκίνηση</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">Ο κωδικοποιητής H264 θα πρέπει να χρησιμοποιεί πλαίσια ανανέωσης εντός του χώρου</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 εσωτερική ανανέωση</string>
     <string name="pref_description_fps_half">Ταχύτητα καρέ βίντεο 1/2 : 12fps αντί για 25fps</string>
     <string name="pref_title_fps_half">χαμηλότερα fps</string>
-    <string name="pref_description_orbot_enabled">Πρέπει να εγκαταστήσετε το Orbot για να το χρησιμοποιήσετε.
-\nΗ αλλαγή χρειάζεται επανεκκίνηση!</string>
+    <string name="pref_description_orbot_enabled">Πρέπει να εγκαταστήσετε το Orbot για να το χρησιμοποιήσετε. \nΗ αλλαγή χρειάζεται επανεκκίνηση!</string>
     <string name="pref_title_orbot_enabled">ενεργοποιήστε το διακομιστή μεσολάβησης Tor</string>
-    <string name="pref_description_force_udp_only">αυτό θα επιβάλει τη λειτουργία μόνο UDP, ορισμένες επαφές μπορεί να μην είναι προσβάσιμες με αυτή τη ρύθμιση ενεργοποιημένη
-\nΗ αλλαγή χρειάζεται επανεκκίνηση!</string>
+    <string name="pref_description_force_udp_only">αυτό θα επιβάλει τη λειτουργία μόνο UDP, ορισμένες επαφές μπορεί να μην είναι προσβάσιμες με αυτή τη ρύθμιση ενεργοποιημένη \nΗ αλλαγή χρειάζεται επανεκκίνηση!</string>
     <string name="pref_title_force_udp_only">επιβολή λειτουργίας UDP</string>
-    <string name="pref_description_udp_enabled">για τις περισσότερες κινητές συσκευές το UDP θα προκαλέσει πολύ μεγαλύτερη κίνηση στο διαδίκτυο.
-\nΗ αλλαγή χρειάζεται RESTART!
-\nΗ προεπιλεγμένη ρύθμιση είναι OFF</string>
+    <string name="pref_description_udp_enabled">για τις περισσότερες κινητές συσκευές το UDP θα προκαλέσει πολύ μεγαλύτερη κίνηση στο διαδίκτυο. \nΗ αλλαγή χρειάζεται RESTART! \nΗ προεπιλεγμένη ρύθμιση είναι OFF</string>
     <string name="pref_title_udp_enabled">ενεργοποίηση UDP</string>
-    <string name="pref_description_higher_audio_quality">Χρησιμοποιήστε καλύτερη ποιότητα ήχου.
-\nΗ αλλαγή χρειάζεται επανεκκίνηση!</string>
+    <string name="pref_description_higher_audio_quality">Χρησιμοποιήστε καλύτερη ποιότητα ήχου. \nΗ αλλαγή χρειάζεται επανεκκίνηση!</string>
     <string name="pref_title_higher_audio_quality">Ποιότητα ήχου</string>
     <string name="pref_description_mic_gain_factor">Ρυθμίστε υψηλότερο Gain αν το μικρόφωνό σας καταγράφει με χαμηλή ένταση</string>
     <string name="pref_title_mic_gain_factor">Κέρδος μικροφώνου</string>
@@ -192,21 +182,15 @@
     <string name="pref_description_toxirc_muted_peers_02">Χρήστης 2 σε σίγαση (αφήστε κενό αν δεν χρησιμοποιηθεί)</string>
     <string name="pref_description_toxirc_muted_peers_01">Χρήστης σε σίγαση 1 (αφήστε κενό αν δεν χρησιμοποιηθεί)</string>
     <string name="pref_title_toxirc_muted_peers_01">Σίγαση χρηστών Toxirc Bridge</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! Πειραματικό !!
-\nΑπομονωτής αναπαραγωγής ήχου σε bytes, ορίστε το 0 για να απενεργοποιήσετε την προσαρμοσμένη ρύθμιση</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! Πειραματικό !! \nΑπομονωτής αναπαραγωγής ήχου σε bytes, ορίστε το 0 για να απενεργοποιήσετε την προσαρμοσμένη ρύθμιση</string>
     <string name="pref_title_X_audio_play_buffer_custom">Buffer αναπαραγωγής ήχου</string>
-    <string name="pref_description_X_eac_delay_ms">!! Πειραματικό !!
-\nΚαθυστέρηση AEC σε ms</string>
+    <string name="pref_description_X_eac_delay_ms">!! Πειραματικό !! \nΚαθυστέρηση AEC σε ms</string>
     <string name="pref_title_X_eac_delay_ms">Καθυστέρηση AEC</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! Πειραματικό !!
-\nΜην συγχρονίζετε βίντεο ή ήχο. Χρησιμοποιήστε αυτή τη ρύθμιση εάν έχετε προβλήματα με την κλήση βίντεο, ως έσχατη λύση.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! Πειραματικό !! \nΜην συγχρονίζετε βίντεο ή ήχο. Χρησιμοποιήστε αυτή τη ρύθμιση εάν έχετε προβλήματα με την κλήση βίντεο, ως έσχατη λύση.</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">ΜΗ συγχρονίσετε το AV</string>
-    <string name="pref_description_X_misc_button_enabled">!! Πειραματικό !!
-\nπροσθέστε ένα κουμπί στην οθόνη κλήσης για να στείλετε ένα σταθερό μήνυμα</string>
+    <string name="pref_description_X_misc_button_enabled">!! Πειραματικό !! \nπροσθέστε ένα κουμπί στην οθόνη κλήσης για να στείλετε ένα σταθερό μήνυμα</string>
     <string name="pref_title_X_misc_button_enabled">Διάφορα</string>
-    <string name="pref_description_X_battery_saving_mode">!! Πειραματικό !!
-\nαυτό θα εξοικονομήσει λίγο περισσότερη μπαταρία, αλλά η αποστολή και η λήψη μηνυμάτων θα διαρκέσει περισσότερο.
-\nΠιθανώς και κάποια άλλα κακά αποτελέσματα!</string>
+    <string name="pref_description_X_battery_saving_mode">!! Πειραματικό !! \nαυτό θα εξοικονομήσει λίγο περισσότερη μπαταρία, αλλά η αποστολή και η λήψη μηνυμάτων θα διαρκέσει περισσότερο. \nΠιθανώς και κάποια άλλα κακά αποτελέσματα!</string>
     <string name="pref_title_X_battery_saving_mode">Λειτουργία εξοικονόμησης μπαταρίας</string>
     <string name="pref_description_X_use_native_audio_play">!! Πειραματικό !!
 \nΧρήση εγγενούς ήχου για αναπαραγωγή ήχου</string>

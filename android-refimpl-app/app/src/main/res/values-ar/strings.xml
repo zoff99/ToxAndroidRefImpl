@@ -290,16 +290,13 @@
     <string name="conference_audio_activity_player_name">مشغل المؤتمر الصوتي</string>
     <string name="layout___migdb_do_not_close">عدم إغلاق هذه الشاشة</string>
     <string name="layout___migdb_text">ترحيل ملفات قاعدة البيانات</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! التجريبيه!!
-\nالمخزن المؤقت لتشغيل الصوت بالبايت ، مضبوط على 0 لتعطيل الإعداد المخصص</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! التجريبيه!! \nالمخزن المؤقت لتشغيل الصوت بالبايت ، مضبوط على 0 لتعطيل الإعداد المخصص</string>
     <string name="pref_title_X_audio_play_buffer_custom">المخزن المؤقت لتشغيل الصوت</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!!التجريبيه !!
-\nلا تقم بمزامنة الفيديو أو الصوت. استخدم هذا الإعداد إذا كانت لديك مشاكل في مكالمة الفيديو ، كحل أخير.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!!التجريبيه !! \nلا تقم بمزامنة الفيديو أو الصوت. استخدم هذا الإعداد إذا كانت لديك مشاكل في مكالمة الفيديو ، كحل أخير.</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">لا تزامن AV</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">يجب أن تستخدم أداة ترميز H264 إطارات التحديث الداخلية</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">تحديث داخلي H264</string>
-    <string name="pref_description_force_udp_only">هذا سوف يفرض وضع UDP فقط، قد لا يكون الوصول إلى بعض جهات الاتصال مع هذا الإعداد قيد التشغيل
-\nتغيير احتياجات إعادة تشغيل!</string>
+    <string name="pref_description_force_udp_only">هذا سوف يفرض وضع UDP فقط، قد لا يكون الوصول إلى بعض جهات الاتصال مع هذا الإعداد قيد التشغيل \nتغيير احتياجات إعادة تشغيل!</string>
     <string name="pref_title_force_udp_only">فرض وضع UDP</string>
     <string name="pref_description_mic_gain_factor">قم بتعيين ربح أعلى إذا كان الميكروفون الخاص بك يسجل بصوت منخفض</string>
     <string name="pref_title_mic_gain_factor">كسب الميكروفون</string>
@@ -312,8 +309,7 @@
     <string name="MainActivity_yes_button">نعم</string>
     <string name="pref_description_auto_accept_all_upto">قبول تلقائي لجميع الملفات التي يصل حجمها إلى 200 ميغا بايت</string>
     <string name="pref_title_auto_accept_all_upto">قبول تلقائي لجميع الملفات</string>
-    <string name="pref_description_start_on_boot">بدء تشغيل التطبيق بعد التمهيد.
-\nجوجل لا يسمح هذا بعد الآن بدءا من الروبوت 10</string>
+    <string name="pref_description_start_on_boot">بدء تشغيل التطبيق بعد التمهيد. \nجوجل لا يسمح هذا بعد الآن بدءا من الروبوت 10</string>
     <string name="pref_title_start_on_boot">بدء التشغيل على التمهيد</string>
     <string name="pref_description_compact_chatlist">عرض رسالة الدردشة أكثر ضغطًا مما يوفر مساحة</string>
     <string name="pref_title_compact_chatlist">قائمة الدردشة المضغوطة</string>
@@ -324,10 +320,7 @@
     <string name="pref_description_allow_open_encrypted_file_via_intent">فتح الملفات مباشرة من التخزين المشفر عبر Intent. قد يكون هذا خطيرًا ، لأن التطبيقات الضارة الأخرى يمكن أن تفتح ملفات أخرى في وحدة التخزين المشفرة في TRIfA.</string>
     <string name="pref_title_mic_gain_factor_toggle">كسب الميكروفون لخفض مستوى الصوت</string>
     <string name="pref_description_mic_gain_factor_toggle">إذا كان الميكروفون الخاص بك يسجل بحساسية كبيرة جدًا ، فقم بتمكين هذا الإعداد وسيقوم عامل كسب الميكروفون في الواقع بخفض مستوى صوت الميكروفون</string>
-    <string name="pref_description_use_push_service">تحذير: سيستخدم هذا Google FCM أو Unified Push لحفظ البطارية والنطاق الترددي.
-\nسيجعل التطبيق HTTPS: اتصالات ببعض خوادم PUSH مباشرة (وليس عبر Tox).
-\nقم بتنشيط هذا فقط إذا قبلت ذلك.
-\nتحتاج هذه الميزة إلى تثبيت تطبيق Tox Push Message.</string>
+    <string name="pref_description_use_push_service">تحذير: سيستخدم هذا Google FCM أو Unified Push لحفظ البطارية والنطاق الترددي. \nسيجعل التطبيق HTTPS: اتصالات ببعض خوادم PUSH مباشرة (وليس عبر Tox). \nقم بتنشيط هذا فقط إذا قبلت ذلك. \nتحتاج هذه الميزة إلى تثبيت تطبيق Tox Push Message.</string>
     <string name="pref_title_download_push_msg_app">تحميل تطبيقة جوجل الخاصة بخدمة push</string>
     <string name="pref_description_allow_file_sharing_to_trifa_via_intent">مشاركة الملفات على TRIfA عبر Share Intent.</string>
     <string name="add_private_group_success">لقد قمت بإنشاء مجموعة خاصة</string>
@@ -373,8 +366,7 @@
 \nقد لا يعمل هذا بشكل كامل حتى الآن ، يرجى توخي الحذر وعدم الاعتماد على هذا للعمل دائمًا!</string>
     <string name="ProfileActivity_delete_avatar_dialog_title">ازالة صورة حسابك</string>
     <string name="title_activity_grouppeerinfo">مجموعة الأقران</string>
-    <string name="pref_description_window_security">اختار المنع يضع علامة امان للتطبيقات
-\nهذا يمنع تصوير وتسجيل الشاشة</string>
+    <string name="pref_description_window_security">اختار المنع يضع علامة امان للتطبيقات \nهذا يمنع تصوير وتسجيل الشاشة</string>
     <string name="join_public_activity_name">انضم إلى المجموعة العامة</string>
     <string name="layout___export_tox_encrypted_chats_unsecure">تصدير تلمحلدثات المشفرة
 \n\"غير آمن\"</string>

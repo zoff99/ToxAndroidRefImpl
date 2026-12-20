@@ -55,8 +55,7 @@
         <item>NV21</item>
     </string-array>
     <string name="pref_title_higher_audio_quality">Качество звука</string>
-    <string name="pref_description_higher_audio_quality">Использовать улучшенное качество звука.
-\nТребуется перезапуск!</string>
+    <string name="pref_description_higher_audio_quality">Использовать улучшенное качество звука. \nТребуется перезапуск!</string>
     <string-array name="pref_higher_audio_quality_titles">
         <item>низкий \n(6 кбит /с)</item>
         <item>нормальный \n(32 кбит /с)</item>
@@ -68,12 +67,9 @@
         <item>2</item>
     </string-array>
     <string name="pref_title_udp_enabled">включить UDP</string>
-    <string name="pref_description_udp_enabled">на большинстве мобильных устройств UDP потребляет больше интернет-трафика.
-\nТребуется перезапуск!
-\nПо умолчанию выключено</string>
+    <string name="pref_description_udp_enabled">на большинстве мобильных устройств UDP потребляет больше интернет-трафика. \nТребуется перезапуск! \nПо умолчанию выключено</string>
     <string name="pref_title_orbot_enabled">включить Tor-прокси</string>
-    <string name="pref_description_orbot_enabled">Для использования этой опции нужно установить Orbot.
-\nТребуется перезапуск!</string>
+    <string name="pref_description_orbot_enabled">Для использования этой опции нужно установить Orbot. \nТребуется перезапуск!</string>
     <string name="pref_title_fps_half">снизить количество кадров в секунду</string>
     <string name="pref_description_fps_half">Снизить частоту кадров вдвое: 12 кадров в секунду вместо 25 кадров в секунду</string>
     <string name="pref_title_set_fps">установить количество кадров в секунду</string>
@@ -94,15 +90,11 @@
     <string name="pref_description_X_use_native_audio_play">!! Экспериментальная функция !!
 \nИспользовать родную аудиосистему для воспроизведения звука</string>
     <string name="pref_title_X_battery_saving_mode">Режим экономии заряда батареи</string>
-    <string name="pref_description_X_battery_saving_mode">!! Экспериментальная функция !!
-\nСэкономить чуть больше батареи за счёт замедленного обмена сообщениями.
-\nВозможны другие побочные эффекты!</string>
+    <string name="pref_description_X_battery_saving_mode">!! Экспериментальная функция !! \nСэкономить чуть больше батареи за счёт замедленного обмена сообщениями. \nВозможны другие побочные эффекты!</string>
     <string name="pref_title_X_misc_button_enabled">Кнопка «Разное»</string>
-    <string name="pref_description_X_misc_button_enabled">!! Экспериментальная функция !!
-\nдобавить на экран звонков кнопку для отправки фиксированного сообщения</string>
+    <string name="pref_description_X_misc_button_enabled">!! Экспериментальная функция !! \nдобавить на экран звонков кнопку для отправки фиксированного сообщения</string>
     <string name="pref_title_X_eac_delay_ms">Задержка AEC</string>
-    <string name="pref_description_X_eac_delay_ms">!! Экспериментальная функция !!
-\nЗадержка AEC в мс</string>
+    <string name="pref_description_X_eac_delay_ms">!! Экспериментальная функция !! \nЗадержка AEC в мс</string>
     <string name="pref_title_add_friends_to_messages">Добавить друзей в сообщения</string>
     <string-array name="pref_example_list_titles">
         <item>Всегда</item>
@@ -296,16 +288,13 @@
     <string name="layout___online">В сети</string>
     <string name="layout___copy">Копировать</string>
     <string name="layout___export">Экспорт</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! Экспериментальная функция !!
-\nБуфер воспроизведения звука в байтах, установите значение 0, чтобы вернуть значение по умолчанию</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! Экспериментальная функция !! \nБуфер воспроизведения звука в байтах, установите значение 0, чтобы вернуть значение по умолчанию</string>
     <string name="pref_title_X_audio_play_buffer_custom">Буфер воспроизведения аудио</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! Экспериментальная функция !!
-\nНе синхронизировать аудио и видео. Используйте эту настройку в крайнем случае, если у вас есть проблемы с видеозвонками.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! Экспериментальная функция !! \nНе синхронизировать аудио и видео. Используйте эту настройку в крайнем случае, если у вас есть проблемы с видеозвонками.</string>
     <string name="pref_title_X_tox_set_do_not_sync_av">не синхронизировать аудио и видео</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">Кодировщик H264 должен использовать кадры внутреннего обновления</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H264 внутреннее обновление</string>
-    <string name="pref_description_force_udp_only">принудительно использовать только UDP. При включении этой настройки некоторые контакты могут стать недоступными
-\nТребуется перезапуск!</string>
+    <string name="pref_description_force_udp_only">принудительно использовать только UDP. При включении этой настройки некоторые контакты могут стать недоступными \nТребуется перезапуск!</string>
     <string name="pref_title_force_udp_only">принудительный режим UDP</string>
     <string name="pref_description_mic_gain_factor">Увеличьте усиление, если ваш микрофон слишком тихий</string>
     <string name="pref_title_mic_gain_factor">Усиление микрофона</string>
@@ -327,13 +316,11 @@
     <string name="title_activity_wrong_credentials">Неверные учетные данные</string>
     <string name="wrong_credentials_error">Неверные учетные данные</string>
     <string name="layout___iobrowser_start">просмотреть зашифрованное хранилище</string>
-    <string name="pref_description_start_on_boot">запуск приложения после загрузки.
-\nНачиная с Android 10, Google отобрал эту возможность</string>
+    <string name="pref_description_start_on_boot">запуск приложения после загрузки. \nНачиная с Android 10, Google отобрал эту возможность</string>
     <string name="pref_title_start_on_boot">запускать при загрузке</string>
     <string name="pref_title_window_security">запретить скриншоты</string>
     <string name="title_activity_groupinfo">Информация о группе</string>
-    <string name="pref_description_window_security">Включение этой настройки добавит флаг FLAG_SECURE всем активити.
-\nЭто не позволит сделать скриншот программы, записать её на видео и увидеть миниатюру с содержимым в списке последних программ</string>
+    <string name="pref_description_window_security">Включение этой настройки добавит флаг FLAG_SECURE всем активити. \nЭто не позволит сделать скриншот программы, записать её на видео и увидеть миниатюру с содержимым в списке последних программ</string>
     <string name="add_public_group_activity_help">Создать открытую группу с указанным названием.</string>
     <string name="join_public_group_activity_help">Присоединиться к открытой группе с указанным Group ID.</string>
     <string name="join_public_group_failed">Не удалось присоединиться к открытой группе</string>
@@ -379,10 +366,7 @@
     <string name="layout___create_new_private_group">Создать новую частную группу</string>
     <string name="pref_title_download_push_msg_app">Скачать Tox Push Message App</string>
     <string name="pref_title_use_push_service">Использовать PUSH сервис</string>
-    <string name="pref_description_use_push_service">Внимание: Это задействует Google FCM или Unified Push, чтоб сохранить заряд батареи и интернет трафик.
-\nЭто приложение установит HTTPS соединение к некоторым PUSH серверам напрямую (не через Tox).
-\nАктивируйте, если Вы понимаете, что это такое.
-\nЭта функция требует установки приложения Tox Push Message App.</string>
+    <string name="pref_description_use_push_service">Внимание: Это задействует Google FCM или Unified Push, чтоб сохранить заряд батареи и интернет трафик. \nЭто приложение установит HTTPS соединение к некоторым PUSH серверам напрямую (не через Tox). \nАктивируйте, если Вы понимаете, что это такое. \nЭта функция требует установки приложения Tox Push Message App.</string>
     <string name="title_activity_grouppeerinfo">Информация о пирах группы</string>
     <string name="pref_description_compact_chatlist">Отображать сообщения чата более компактно</string>
     <string name="layout___remove_friends_pushurl">удалить дружественную PUSH ссылку</string>

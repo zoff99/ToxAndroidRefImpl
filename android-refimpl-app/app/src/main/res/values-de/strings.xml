@@ -280,15 +280,12 @@
     <string name="pref_title_global_font_size">Schriftgröße</string>
     <string name="pref_title_video_cam_resolution">Kameraauflösung</string>
     <string name="conference_audio_activity_player_name">Audio Konferenz-Player</string>
-    <string name="pref_description_X_audio_play_buffer_custom">!! Experimentell !!
-\nAudiopuffer in Bytes; auf 0 setzen, um die benutzdefinierte Einstellung zu deaktivieren</string>
+    <string name="pref_description_X_audio_play_buffer_custom">!! Experimentell !! \nAudiopuffer in Bytes; auf 0 setzen, um die benutzdefinierte Einstellung zu deaktivieren</string>
     <string name="pref_title_X_audio_play_buffer_custom">Audiopuffer</string>
-    <string name="pref_description_X_tox_set_do_not_sync_av">!! Experimentell !!
-\nVideo und Audio nicht synchronisieren. Benutze diese Einstellung als letztes Mittel der Wahl, falls du Probleme bei Videoanrufen hast.</string>
+    <string name="pref_description_X_tox_set_do_not_sync_av">!! Experimentell !! \nVideo und Audio nicht synchronisieren. Benutze diese Einstellung als letztes Mittel der Wahl, falls du Probleme bei Videoanrufen hast.</string>
     <string name="pref_description_h264_encoder_use_intra_refresh">H.264-Enkoder soll sog. Intra-Refresh-Frames nutzen</string>
     <string name="pref_title_h264_encoder_use_intra_refresh">H.264-Intra-Refresh</string>
-    <string name="pref_description_force_udp_only">Dies wird den ausschließlichen UDP-Modus erzwingen, mit dieser Option kannst du manche Kontakte möglicherweise nicht erreichen.
-\nDiese Änderung benötigt einen Neustart!</string>
+    <string name="pref_description_force_udp_only">Dies wird den ausschließlichen UDP-Modus erzwingen, mit dieser Option kannst du manche Kontakte möglicherweise nicht erreichen. \nDiese Änderung benötigt einen Neustart!</string>
     <string name="pref_description_mic_gain_factor">Erhöhe den Boost, falls dein Mikrofon nur leise aufnimmt</string>
     <string name="pref_title_mic_gain_factor">Mikrofon-Boost</string>
     <string name="pref_description_global_font_size">Textgröße auswählen</string>
@@ -304,8 +301,7 @@
     <string name="MainActivity_yes_button">ja</string>
     <string name="pref_description_auto_accept_all_upto">akzeptiert automatisch alle Dateien bis zu einer Größe von 200 MByte</string>
     <string name="pref_title_auto_accept_all_upto">Auto akzeptieren alle Dateien</string>
-    <string name="pref_description_start_on_boot">starten die Anwendung nach dem Booten.
-\nGoogle erlaubt dies ab Android 10 nicht mehr</string>
+    <string name="pref_description_start_on_boot">starten die Anwendung nach dem Booten. \nGoogle erlaubt dies ab Android 10 nicht mehr</string>
     <string name="pref_title_start_on_boot">Start beim Booten</string>
     <string name="pref_description_compact_chatlist">Anzeige der Chatnachricht kompakter und platzsparender</string>
     <string name="pref_title_compact_chatlist">Kompakte Chatliste</string>
@@ -326,12 +322,8 @@
     <string name="pref_description_toxirc_muted_peers_03">Stummgeschalteter Benutzer 3 (leer lassen, wenn nicht verwendet)</string>
     <string name="pref_description_toxirc_muted_peers_01">Stummgeschalteter Benutzer 1 (leer lassen, wenn nicht verwendet)</string>
     <string name="pref_title_download_push_msg_app">Push Message App herunterladen</string>
-    <string name="pref_description_use_push_service">WARNUNG: Dies wird Google FCM oder Unified Push verwenden, um Akku und Bandbreite zu sparen.
-\nDie App stellt HTTPS: Verbindungen zu einigen PUSH-Servern direkt her (nicht über Tox).
-\nAktivieren Sie diese Funktion nur, wenn Sie dies akzeptieren.
-\nFür diese Funktion muss die Tox Push Message App installiert sein.</string>
-    <string name="pref_description_window_security">Durch Aktivieren dieser Einstellung wird FLAG_SECURE zu Aktivitäten hinzugefügt.
-\nEs verhindert Screenshots und Bildschirmaufzeichnungen sowie die Anzeige von Inhalten in der aktuellen Vorschau</string>
+    <string name="pref_description_use_push_service">WARNUNG: Dies wird Google FCM oder Unified Push verwenden, um Akku und Bandbreite zu sparen. \nDie App stellt HTTPS: Verbindungen zu einigen PUSH-Servern direkt her (nicht über Tox). \nAktivieren Sie diese Funktion nur, wenn Sie dies akzeptieren. \nFür diese Funktion muss die Tox Push Message App installiert sein.</string>
+    <string name="pref_description_window_security">Durch Aktivieren dieser Einstellung wird FLAG_SECURE zu Aktivitäten hinzugefügt. \nEs verhindert Screenshots und Bildschirmaufzeichnungen sowie die Anzeige von Inhalten in der aktuellen Vorschau</string>
     <string name="title_activity_conferenceinfo">Konferenzinformationen</string>
     <string name="layout___capabilities">Fähigkeiten:</string>
     <string name="pref_description_speakerphone_tweak">Wenn die App während eines Anrufs nicht auf den Lautsprecher umschaltet, versuchen Sie, diese Korrektur zu aktivieren.</string>
