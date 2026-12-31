@@ -469,6 +469,7 @@ jmethodID android_tox_callback_friend_request_cb_method = NULL;
 jmethodID android_tox_callback_friend_message_cb_method = NULL;
 jmethodID android_tox_callback_friend_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_sync_message_v2_cb_method = NULL;
+jmethodID android_tox_callback_friend_correct_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_read_receipt_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_file_recv_control_cb_method = NULL;
 jmethodID android_tox_callback_file_chunk_request_cb_method = NULL;
@@ -549,6 +550,7 @@ void friend_message_cb(Tox *tox, uint32_t friend_number, TOX_MESSAGE_TYPE type, 
                        void *user_data);
 void friend_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_sync_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
+void friend_correct_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_read_receipt_message_v2_cb(Tox *tox, uint32_t friend_number, uint32_t ts_sec, const uint8_t *msgid);
 
 void file_recv_control_cb(Tox *tox, uint32_t friend_number, uint32_t file_number, TOX_FILE_CONTROL control,
@@ -2171,6 +2173,12 @@ void init_tox_callbacks()
     tox_callback_file_recv_chunk(tox_global, tox_utils_file_recv_chunk_cb);
     tox_utils_callback_friend_message_v2(tox_global, friend_message_v2_cb);
     tox_utils_callback_friend_sync_message_v2(tox_global, friend_sync_message_v2_cb);
+
+    if(android_tox_callback_friend_correct_message_v2_cb_method != NULL)
+    {
+        tox_utils_callback_friend_correct_message_v2(tox_global, friend_correct_message_v2_cb);
+    }
+
     tox_utils_callback_friend_read_receipt_message_v2(tox_global, friend_read_receipt_message_v2_cb);
     // -------- _callbacks_ --------
 #else
@@ -2754,6 +2762,88 @@ void android_tox_callback_friend_sync_message_v2_cb(uint32_t friend_number, cons
 void friend_sync_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len)
 {
     android_tox_callback_friend_sync_message_v2_cb(friend_number, raw_message, raw_message_len);
+}
+
+/*
+ * A friend has sent a new text for one of his older messages.
+ *
+ * HINT: if anything goes wrong here, then Java is not called. So there is no
+ *       receipt, and the friend sends the correction again later.
+ */
+void friend_correct_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len)
+{
+#ifdef TOX_MESSAGE_V2_ACTIVE
+
+    if((raw_message == NULL) || (raw_message_len < 1) || (raw_message_len > TOX_MAX_FILETRANSFER_SIZE_MSGV2))
+    {
+        return;
+    }
+
+    if((MainActivity == NULL) || (android_tox_callback_friend_correct_message_v2_cb_method == NULL))
+    {
+        return;
+    }
+
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if(jnienv2 == NULL)
+    {
+        return;
+    }
+
+    /* no calls into Java are allowed while an error of another callback is still active */
+    if((*jnienv2)->ExceptionCheck(jnienv2))
+    {
+        return;
+    }
+
+    uint8_t message_text[TOX_MAX_FILETRANSFER_SIZE_MSGV2];
+    uint32_t text_length = 0;
+
+    if(!tox_messagev2_get_message_text(raw_message, (uint32_t)raw_message_len, true, TOX_MESSAGEV2_ALTER_TYPE_CORRECT,
+                                       message_text, &text_length))
+    {
+        return;
+    }
+
+    jstring text_java = c_safe_string_from_java((const char *)message_text, text_length);
+
+    if(text_java == NULL)
+    {
+        return;
+    }
+
+    jbyteArray raw_message_java = (*jnienv2)->NewByteArray(jnienv2, (jsize)raw_message_len);
+
+    if(raw_message_java == NULL)
+    {
+        /* Java has not enough memory */
+        (*jnienv2)->ExceptionClear(jnienv2);
+        (*jnienv2)->DeleteLocalRef(jnienv2, text_java);
+        return;
+    }
+
+    (*jnienv2)->SetByteArrayRegion(jnienv2, raw_message_java, 0, (jsize)raw_message_len, (const jbyte *)raw_message);
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
+                                     android_tox_callback_friend_correct_message_v2_cb_method,
+                                     (jlong)friend_number,
+                                     text_java,
+                                     (jlong)text_length,
+                                     (jlong)tox_messagev2_get_ts_sec(raw_message),
+                                     (jlong)tox_messagev2_get_ts_ms(raw_message),
+                                     raw_message_java,
+                                     (jlong)raw_message_len);
+
+    /* an error in the Java code must not stay active, other callbacks still have to run after this one */
+    if((*jnienv2)->ExceptionCheck(jnienv2))
+    {
+        (*jnienv2)->ExceptionDescribe(jnienv2);
+        (*jnienv2)->ExceptionClear(jnienv2);
+    }
+
+    (*jnienv2)->DeleteLocalRef(jnienv2, text_java);
+    (*jnienv2)->DeleteLocalRef(jnienv2, raw_message_java);
+#endif
 }
 
 void android_tox_callback_friend_message_cb(uint32_t friend_number, TOX_MESSAGE_TYPE type, const uint8_t *message,
@@ -4530,6 +4620,16 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
             "android_tox_callback_friend_message_v2_cb_method", "(JLjava/lang/String;JJJ[BJ)V");
     android_tox_callback_friend_sync_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
             "android_tox_callback_friend_sync_message_v2_cb_method", "(JJJ[BJ[BJ)V");
+    android_tox_callback_friend_correct_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_friend_correct_message_v2_cb_method", "(JLjava/lang/String;JJJ[BJ)V");
+
+    /* an app that does not have this method yet must still start */
+    if(android_tox_callback_friend_correct_message_v2_cb_method == NULL)
+    {
+        (*env)->ExceptionClear(env);
+        dbg(1, "this app can not handle corrections of messages");
+    }
+
     android_tox_callback_friend_read_receipt_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
             "android_tox_callback_friend_read_receipt_message_v2_cb_method", "(JJ[B)V");
     android_tox_callback_file_recv_control_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
