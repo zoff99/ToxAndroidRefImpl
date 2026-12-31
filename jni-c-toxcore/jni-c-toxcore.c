@@ -5820,6 +5820,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev3_1get_1new_1messag
 {
     TRACE_LOGGER();
 
+    if(hash_buffer == NULL)
+    {
+        return -2;
+    }
+
     uint8_t *hash_buffer_c = NULL;
     long capacity_hash = 0;
     hash_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, hash_buffer);
@@ -5862,12 +5867,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev3_1friend_1send_1me
         return (jlong)-99;
     }
 
+    if((hash_buffer == NULL) || (message == NULL))
+    {
+        return -98;
+    }
+
     uint8_t *hash_buffer_c = NULL;
     long capacity_hash = 0;
     hash_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, hash_buffer);
     capacity_hash = (*env)->GetDirectBufferCapacity(env, hash_buffer);
 
-    if(capacity_hash < TOX_MSGV3_MSGID_LENGTH)
+    if((hash_buffer_c == NULL) || (capacity_hash < TOX_MSGV3_MSGID_LENGTH))
     {
         return -98;
     }
