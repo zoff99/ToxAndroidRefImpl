@@ -10216,9 +10216,9 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1decode(JNIEnv
                                       &y_stride, &u_stride, &v_stride,
                                       flush_decoder);
 
-    (*env)->ReleaseByteArrayElements(env, y, y_c, JNI_COMMIT); /* DO copy back contents */
-    (*env)->ReleaseByteArrayElements(env, u, u_c, JNI_COMMIT); /* DO copy back contents */
-    (*env)->ReleaseByteArrayElements(env, v, v_c, JNI_COMMIT); /* DO copy back contents */
+    (*env)->ReleaseByteArrayElements(env, y, y_c, 0); /* copy back the contents and free the copy */
+    (*env)->ReleaseByteArrayElements(env, u, u_c, 0); /* copy back the contents and free the copy */
+    (*env)->ReleaseByteArrayElements(env, v, v_c, 0); /* copy back the contents and free the copy */
     (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_ABORT); /* abort to not copy back contents */
 
     if(res == true)
@@ -10291,7 +10291,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1encode(JNIEnv
     (*env)->ReleaseByteArrayElements(env, y, y_c, JNI_ABORT); /* abort to not copy back contents */
     (*env)->ReleaseByteArrayElements(env, u, u_c, JNI_ABORT); /* abort to not copy back contents */
     (*env)->ReleaseByteArrayElements(env, v, v_c, JNI_ABORT); /* abort to not copy back contents */
-    (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_COMMIT); /* DO copy back contents */
+    (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, 0); /* copy back the contents and free the copy */
 
     if(res == true)
     {
@@ -10419,7 +10419,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1audio_1decode(JNIEnv
                                                 (const uint8_t *)enc_c, encoded_frame_size_bytes,
                                                 (int16_t *)pcm_decoded_c);
 
-    (*env)->ReleaseByteArrayElements(env, pcm_decoded, pcm_decoded_c, JNI_COMMIT); /* DO copy back contents */
+    (*env)->ReleaseByteArrayElements(env, pcm_decoded, pcm_decoded_c, 0); /* copy back the contents and free the copy */
     (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_ABORT); /* abort to not copy back contents */
 
     if(samples_decoded > 0)
