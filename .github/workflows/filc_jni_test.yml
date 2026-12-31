@@ -1,0 +1,133 @@
+name: filc_jni_test
+
+# Run the tests in jni-c-toxcore/filc_test/: jni-c-toxcore.c, toxcore, ToxAV
+# and all codec libraries are compiled with Fil-C (a memory safe C compiler)
+# and used through a fake JVM written in C. A memory error in any of them
+# stops the test.
+#
+# The Fil-C docker image comes from the zoff99 c-toxcore fork
+# (.localrun/run_docker_filc.sh build). Building it compiles Fil-C's
+# libraries, so this takes long and is only started by hand.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ctoxcore_ref:
+        description: "branch, tag or commit of zoff99/c-toxcore to test with"
+        default: "zoff99/zoxcore_local_fork"
+      verbose:
+        description: "print the log lines that the glue code sends to Java"
+        type: boolean
+        default: false
+
+jobs:
+  filc-jni-test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: get c-toxcore (zoff99 fork)
+        uses: actions/checkout@v7
+        with:
+          repository: zoff99/c-toxcore
+          ref: ${{ inputs.ctoxcore_ref }}
+          path: _c-toxcore_filc
+
+      - name: show what is tested
+        run: |
+          echo "ToxAndroidRefImpl: $(git rev-parse HEAD)"
+          echo "c-toxcore:         $(git -C _c-toxcore_filc rev-parse HEAD)"
+
+      - name: build the docker image with Fil-C and all libraries
+        run: _c-toxcore_filc/.localrun/run_docker_filc.sh build
+
+      - name: compile everything with Fil-C and run the tests
+        env:
+          VERBOSE_INPUT: ${{ inputs.verbose }}
+        run: |
+          args=""
+          if [ "$VERBOSE_INPUT" = "true" ]; then
+              args="-v"
+          fi
+          set -o pipefail
+          jni-c-toxcore/filc_test/run_docker_filc.sh "$PWD/_c-toxcore_filc" $args 2>&1 | tee filc_jni_test.log
+
+      - name: upload the log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: filc_jni_test_log
+          path: filc_jni_test.log
+          if-no-files-found: warn
+
+  # The same tests compiled with gcc (Fil-C can not measure coverage), to see
+  # how much of jni-c-toxcore.c they run through.
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: get c-toxcore (zoff99 fork)
+        uses: actions/checkout@v7
+        with:
+          repository: zoff99/c-toxcore
+          ref: ${{ inputs.ctoxcore_ref }}
+          path: _c-toxcore_filc
+
+      - name: install deps
+        run: |
+          sudo apt-get update && \
+          sudo DEBIAN_FRONTEND=noninteractive \
+          apt-get install -y --no-install-recommends \
+          ca-certificates \
+          cmake \
+          ninja-build \
+          pkg-config \
+          gcovr \
+          libopus-dev \
+          libsodium-dev \
+          libvpx-dev \
+          libavutil-dev \
+          libavcodec-dev \
+          libx264-dev
+
+      - name: compile toxcore with gcc
+        run: |
+          cmake -B_tox_build -H_c-toxcore_filc -GNinja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_INSTALL_PREFIX:PATH="$PWD/_tox_install" \
+            -DCMAKE_C_FLAGS="-g -O2 -DTOX_CAPABILITIES_ACTIVE" \
+            -DENABLE_SHARED=OFF \
+            -DENABLE_STATIC=ON \
+            -DMUST_BUILD_TOXAV=ON \
+            -DAUTOTEST=OFF \
+            -DUNITTEST=OFF \
+            -DBOOTSTRAP_DAEMON=OFF \
+            -DDHT_BOOTSTRAP=OFF
+          cmake --build _tox_build --parallel "$(nproc)" --target install
+
+      - name: run the tests with coverage
+        run: |
+          set -o pipefail
+          TOX_PREFIX="$PWD/_tox_install" jni-c-toxcore/filc_test/run_coverage.sh 2>&1 | tee coverage.log
+
+      - name: show the coverage of jni-c-toxcore.c
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "### coverage of jni-c-toxcore.c (filc_test)"
+            echo '```'
+            grep -E '^(lines|functions|branches):|checks passed|^RESULT' coverage.log || echo "no coverage result"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload the log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage_log
+          path: coverage.log
+          if-no-files-found: warn
+
