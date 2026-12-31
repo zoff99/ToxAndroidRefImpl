@@ -253,6 +253,16 @@ static bool video_buffer_2_holds_yuv(jint frame_width_px, jint frame_height_px)
     return video_buffer_2_holds((((jlong)frame_width_px * frame_height_px) * 3) / 2);
 }
 
+static bool audio_buffer_pcm_1_holds(jlong sample_count, jint channels)
+{
+    if((sample_count <= 0) || (sample_count > 0xffff) || (channels <= 0) || (channels > 2))
+    {
+        return false;
+    }
+
+    return (audio_buffer_pcm_1 != NULL) && ((sample_count * channels * 2) <= (jlong)audio_buffer_pcm_1_size);
+}
+
 uint8_t global_av_call_active = 0;
 
 /* These two are defined further down in this file. They are declared here
@@ -3866,6 +3876,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1audio_1buffer(JNIEnv *
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if((jnienv2 == NULL) || (audio_buffer == NULL))
+    {
+        audio_buffer_pcm_1 = NULL;
+        audio_buffer_pcm_1_size = 0;
+        return;
+    }
+
     audio_buffer_pcm_1 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, audio_buffer);
     dbg(9, "audio_buffer_1=(call)%p audio_buffer=%p", audio_buffer_pcm_1, audio_buffer);
     jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, audio_buffer);
@@ -7868,6 +7886,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1group_1send_1audio(JNIEnv
     if(tox_global == NULL)
     {
         return (jint)-2;
+    }
+
+    if(!audio_buffer_pcm_1_holds(sample_count, channels))
+    {
+        return (jint)-98;
     }
 
     if(audio_buffer_pcm_1)
@@ -12442,6 +12465,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1audio_1send_1frame(JNIEnv
     if(global_toxav_valid != true)
     {
         return (jint)TOXAV_ERR_SEND_FRAME_FRIEND_NOT_IN_CALL;
+    }
+
+    if(!audio_buffer_pcm_1_holds(sample_count, channels))
+    {
+        return (jint)-98;
     }
 
     if(audio_buffer_pcm_1)
