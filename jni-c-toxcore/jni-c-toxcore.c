@@ -236,6 +236,23 @@ long audio_buffer_pcm_1_size = 0;
 uint8_t *audio_buffer_pcm_2 = NULL;
 long audio_buffer_pcm_2_size = 0;
 
+/* The send functions read from buffers that Java has set before. These
+ * check that Java does not ask for more than such a buffer holds. */
+static bool video_buffer_2_holds(jlong bytes)
+{
+    return (video_buffer_2 != NULL) && (bytes > 0) && (bytes <= (jlong)video_buffer_2_size);
+}
+
+static bool video_buffer_2_holds_yuv(jint frame_width_px, jint frame_height_px)
+{
+    if((frame_width_px <= 0) || (frame_height_px <= 0) || (frame_width_px > 0xffff) || (frame_height_px > 0xffff))
+    {
+        return false;
+    }
+
+    return video_buffer_2_holds((((jlong)frame_width_px * frame_height_px) * 3) / 2);
+}
+
 uint8_t global_av_call_active = 0;
 
 /* These two are defined further down in this file. They are declared here
@@ -3819,6 +3836,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer2(JNIEnv 
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if((jnienv2 == NULL) || (buffer2 == NULL))
+    {
+        video_buffer_2 = NULL;
+        video_buffer_2_size = 0;
+        return;
+    }
+
     video_buffer_2 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer2);
     dbg(9, "video_buffer_2=(call.a)%p buffer2=%p", video_buffer_2, buffer2);
     jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer2);
@@ -12141,6 +12166,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1uv_1r
         return (jint)-99;
     }
 
+    if(!video_buffer_2_holds_yuv(frame_width_px, frame_height_px))
+    {
+        return (jint)-98;
+    }
+
     TOXAV_ERR_SEND_FRAME error;
     video_buffer_2_y_size = (int)(frame_width_px * frame_height_px);
     video_buffer_2_u_size = (int)(video_buffer_2_y_size / 4);
@@ -12204,6 +12234,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame(JNIEnv
         return (jint)-99;
     }
 
+    if(!video_buffer_2_holds_yuv(frame_width_px, frame_height_px))
+    {
+        return (jint)-98;
+    }
+
     TOXAV_ERR_SEND_FRAME error;
     video_buffer_2_y_size = (int)(frame_width_px * frame_height_px);
     video_buffer_2_u_size = (int)(video_buffer_2_y_size / 4);
@@ -12247,6 +12282,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1age(J
     if(tox_av_global == NULL)
     {
         return (jint)-99;
+    }
+
+    if(!video_buffer_2_holds_yuv(frame_width_px, frame_height_px))
+    {
+        return (jint)-98;
     }
 
     TOXAV_ERR_SEND_FRAME error;
@@ -12293,6 +12333,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1h264_
         return (jint)-99;
     }
 
+    if(!video_buffer_2_holds(data_len))
+    {
+        return (jint)-98;
+    }
+
     TOXAV_ERR_SEND_FRAME error;
     bool res = toxav_video_send_frame_h264_age(tox_av_global, (uint32_t)friend_number, (uint16_t)frame_width_px,
                                            (uint16_t)frame_height_px,
@@ -12330,6 +12375,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1h264(
     if(tox_av_global == NULL)
     {
         return (jint)-99;
+    }
+
+    if(!video_buffer_2_holds(data_len))
+    {
+        return (jint)-98;
     }
 
     TOXAV_ERR_SEND_FRAME error;
