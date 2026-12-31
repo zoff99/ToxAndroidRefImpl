@@ -60,6 +60,17 @@ Automated Promotion Screenshots
 =
 <img src="https://github.com/zoff99/ToxAndroidRefImpl/releases/download/nightly/promo_29_02.png" width="200">&nbsp;<img src="https://github.com/zoff99/ToxAndroidRefImpl/releases/download/nightly/promo_29_03.png" width="200">
 
+JNI Test Coverage
+=
+<img src="https://github.com/zoff99/ToxAndroidRefImpl/releases/download/nightly/jni_coverage_01_screen.png" width="500">
+
+This image is the real console output of the last test run on the `zoff99/dev003` branch
+(see the date and commit at the bottom of the image).
+The tests in [jni-c-toxcore/filc_test](./jni-c-toxcore/filc_test) use the JNI layer (`jni-c-toxcore.c`)
+with a real toxcore, the way the Java app does, but without Java: a small fake JVM written in C plays the Java side.
+The numbers show how much of `jni-c-toxcore.c` these tests run through.
+The same tests are also run with everything compiled by [Fil-C](https://fil-c.org), a memory safe C compiler.
+
 Help Translate the App in your Language
 =
 Use Weblate:
