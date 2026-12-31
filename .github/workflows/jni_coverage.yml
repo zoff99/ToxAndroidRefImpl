@@ -1,0 +1,148 @@
+name: jni test coverage
+
+# Runs the tests in jni-c-toxcore/filc_test/ compiled with gcc (the fake JVM in
+# C plays the Java side), measures how much of jni-c-toxcore.c they run
+# through, makes an image of the real console output (tests, result, coverage,
+# commit and date) and uploads it to the "nightly" release.
+# The same tests compiled with Fil-C are in filc_jni_test.yml.
+
+on:
+  push:
+    paths-ignore:
+     - 'README.md'
+  pull_request:
+    paths-ignore:
+     - 'README.md'
+  workflow_dispatch:
+    inputs:
+      ctoxcore_ref:
+        description: "branch, tag or commit of zoff99/c-toxcore to test with"
+        default: "zoff99/zoxcore_local_fork"
+
+jobs:
+
+  jni_coverage_screenshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: get c-toxcore (zoff99 fork)
+        uses: actions/checkout@v7
+        with:
+          repository: zoff99/c-toxcore
+          ref: ${{ inputs.ctoxcore_ref || 'zoff99/zoxcore_local_fork' }}
+          path: _c-toxcore_filc
+
+      - name: install deps
+        run: |
+          sudo apt-get update && \
+          sudo DEBIAN_FRONTEND=noninteractive \
+          apt-get install -y --no-install-recommends \
+          ca-certificates \
+          cmake \
+          ninja-build \
+          pkg-config \
+          gcovr \
+          libopus-dev \
+          libsodium-dev \
+          libvpx-dev \
+          libavutil-dev \
+          libavcodec-dev \
+          libx264-dev \
+          fonts-freefont-otf \
+          ghostscript \
+          imagemagick
+
+      - name: compile toxcore with gcc
+        run: |
+          cmake -B_tox_build -H_c-toxcore_filc -GNinja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_INSTALL_PREFIX:PATH="$PWD/_tox_install" \
+            -DCMAKE_C_FLAGS="-g -O2 -DTOX_CAPABILITIES_ACTIVE" \
+            -DENABLE_SHARED=OFF \
+            -DENABLE_STATIC=ON \
+            -DMUST_BUILD_TOXAV=ON \
+            -DAUTOTEST=OFF \
+            -DUNITTEST=OFF \
+            -DBOOTSTRAP_DAEMON=OFF \
+            -DDHT_BOOTSTRAP=OFF
+          cmake --build _tox_build --parallel "$(nproc)" --target install
+
+      - name: run all tests and measure the coverage
+        run: |
+          echo "coverage of jni-c-toxcore.c (tests in jni-c-toxcore/filc_test/)" > out.txt
+          echo "" >> out.txt
+          rc=0
+          TOX_PREFIX="$PWD/_tox_install" jni-c-toxcore/filc_test/run_coverage.sh > full_output.txt 2>&1 || rc=$?
+          cat full_output.txt
+          if [ $rc -ne 0 ]; then echo "the tests failed with exit code $rc" | tee -a ci_failed.txt ; fi
+          # the real lines of the test run: tests, failed checks, result
+          grep -E '^TEST |^    FAILED|^WATCHDOG|checks passed|^RESULT' full_output.txt | cut -c1-140 | tee -a out.txt || true
+
+      - name: get coverage
+        run: |
+          cd jni-c-toxcore/filc_test/_build_coverage/
+          gcovr -r ../.. --filter '.*/jni-c-toxcore\.c$' --exclude '.*/filc_test/.*' \
+            --gcov-ignore-parse-errors=negative_hits.warn \
+            -s --txt "$GITHUB_WORKSPACE"/jni_coverage_report.txt . \
+            > "$GITHUB_WORKSPACE"/gcovr_stdout.txt 2> "$GITHUB_WORKSPACE"/gcovr_stderr.txt || true
+          cd "$GITHUB_WORKSPACE"
+          tail -n 20 gcovr_stderr.txt
+          if grep -q -E '^(lines|functions|branches):' gcovr_stdout.txt ; then
+            grep -E '^(lines|functions|branches):' gcovr_stdout.txt | tee -a out.txt
+          else
+            echo "gcovr failed:" | tee -a out.txt
+            echo "gcovr failed" >> ci_failed.txt
+            tail -n 3 gcovr_stderr.txt | cut -c1-90 | tee -a out.txt
+          fi
+
+      - name: make image of console output
+        run: |
+          echo "" >> out.txt
+          echo "ToxAndroidRefImpl $(git rev-parse --short HEAD)   c-toxcore $(git -C _c-toxcore_filc rev-parse --short HEAD)" >> out.txt
+          echo "" >> out.txt
+          date -u '+%Y-%m-%d %H:%M:%S UTC' >> out.txt
+          echo "" >> out.txt
+          cat out.txt
+          font_=/usr/share/fonts/opentype/freefont/FreeMono.otf
+          if [ ! -e "$font_" ]; then font_=$(fc-match -f '%{file}' monospace); fi
+          cat out.txt | convert -trim -border 20 -bordercolor black +repage -background black -fill '#00cc00' -font "$font_" -pointsize 14 TEXT:- jni_coverage_01_screen.png
+
+      - name: show image file name
+        run: |
+          ls -rattl
+
+      - name: upload image and report
+        uses: actions/upload-artifact@v7
+        with:
+          name: jni_coverage_screenshot
+          path: |
+            jni_coverage_01_screen*.png
+            jni_coverage_report.txt
+            full_output.txt
+
+      # the image above is still made and kept as an artifact of this run,
+      # but nothing goes to the nightly release when something failed.
+      - name: fail the run if a test or the coverage failed
+        run: |
+          if [ -s ci_failed.txt ]; then
+            echo "ERR: not uploading to the nightly release:"
+            cat ci_failed.txt
+            exit 1
+          fi
+
+      - name: Upload to nightly release
+        uses: ncipollo/release-action@v1
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/zoff99/dev003'
+        with:
+          allowUpdates: true
+          tag: nightly
+          omitBodyDuringUpdate: true
+          omitNameDuringUpdate: true
+          prerelease: true
+          replacesArtifacts: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          artifacts: "jni_coverage_01_screen*.png,jni_coverage_report.txt"
