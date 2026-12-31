@@ -5402,6 +5402,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1self_1get_1friend_1list(JNI
 
 void Java_com_zoffcc_applications_trifa_MainActivity_tox_1kill__real(JNIEnv *env, jobject thiz)
 {
+    if(tox_global == NULL)
+    {
+        /* not started, or killed already: the threads must not be joined twice */
+        return;
+    }
+
     global_toxav_valid = false;
     dbg(9, "tox_kill ... START");
     toxav_iterate_thread_stop = 1;
