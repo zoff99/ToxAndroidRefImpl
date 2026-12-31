@@ -236,6 +236,11 @@ long audio_buffer_pcm_1_size = 0;
 uint8_t *audio_buffer_pcm_2 = NULL;
 long audio_buffer_pcm_2_size = 0;
 
+/* limits of the NGC codec functions of toxav (they are not in toxav.h) */
+#define NGC_AUDIO_MAX_SAMPLES_PER_FRAME 5760
+#define NGC_VIDEO_MAX_ENCODED_FRAME_BYTES 36989
+static int ngc_audio_channels_global = 1;
+
 /* The send functions read from buffers that Java has set before. These
  * check that Java does not ask for more than such a buffer holds. */
 static bool video_buffer_2_holds(jlong bytes)
@@ -4688,6 +4693,7 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
 
     tox_av_ngc_vcoders_global = toxav_ngc_video_init(ngc_video_bitrate, max_quantizer);
     tox_av_ngc_acoders_global = toxav_ngc_audio_init(ngc_audio_bitrate, ngc_audio_sampling_rate, ngc_audio_channel_count);
+    ngc_audio_channels_global = (ngc_audio_channel_count == 2) ? 2 : 1;
 
     // start toxav thread ------------------------------
     toxav_iterate_thread_stop = 0;
@@ -10183,6 +10189,18 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1decode(JNIEnv
         return (jint)-21;
     }
 
+    /* the decoded frame is written into y, u and v: they must hold a
+     * frame of width x height, and the input must be as long as Java says */
+    if ((width <= 0) || (height <= 0) || (width > 0xffff) || (height > 0xffff)
+            || (encoded_frame_size_bytes <= 0)
+            || ((*env)->GetArrayLength(env, encoded_frame_bytes) < encoded_frame_size_bytes)
+            || ((jlong)(*env)->GetArrayLength(env, y) < ((jlong)width * height))
+            || ((jlong)(*env)->GetArrayLength(env, u) < ((jlong)(width / 2) * (height / 2)))
+            || ((jlong)(*env)->GetArrayLength(env, v) < ((jlong)(width / 2) * (height / 2))))
+    {
+        return (jint)-21;
+    }
+
     jbyte *y_c = (*env)->GetByteArrayElements(env, y, 0);
     jbyte *u_c = (*env)->GetByteArrayElements(env, u, 0);
     jbyte *v_c = (*env)->GetByteArrayElements(env, v, 0);
@@ -10247,6 +10265,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1encode(JNIEnv
         return (jint)-21;
     }
 
+    /* y, u and v must hold a frame of width x height, and the result
+     * array the largest frame that toxav_ngc_video_encode() gives back */
+    if ((width <= 0) || (height <= 0) || (width > 0xffff) || (height > 0xffff)
+            || ((jlong)(*env)->GetArrayLength(env, y) < ((jlong)width * height))
+            || ((jlong)(*env)->GetArrayLength(env, u) < ((jlong)(width / 2) * (height / 2)))
+            || ((jlong)(*env)->GetArrayLength(env, v) < ((jlong)(width / 2) * (height / 2)))
+            || ((*env)->GetArrayLength(env, encoded_frame_bytes) < NGC_VIDEO_MAX_ENCODED_FRAME_BYTES))
+    {
+        return (jint)-21;
+    }
+
     jbyte *y_c = (*env)->GetByteArrayElements(env, y, 0);
     jbyte *u_c = (*env)->GetByteArrayElements(env, u, 0);
     jbyte *v_c = (*env)->GetByteArrayElements(env, v, 0);
@@ -10305,16 +10334,32 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1audio_1encode(JNIEnv
         return (jint)-21;
     }
 
-    jbyte *pcm_c = (*env)->GetByteArrayElements(env, pcm, 0);
-    jbyte *enc_c = (*env)->GetByteArrayElements(env, encoded_frame_bytes, 0);
+    if ((sample_count_per_frame <= 0) || (sample_count_per_frame > NGC_AUDIO_MAX_SAMPLES_PER_FRAME)
+            || ((jlong)(*env)->GetArrayLength(env, pcm) < ((jlong)sample_count_per_frame * 2 * ngc_audio_channels_global)))
+    {
+        return (jint)-21;
+    }
 
+    jbyte *pcm_c = (*env)->GetByteArrayElements(env, pcm, 0);
+
+    /* toxav_ngc_audio_encode() can write up to a full custom packet. The
+     * array from Java can be smaller, so encode into our own buffer. */
+    uint8_t enc_c[TOX_MAX_CUSTOM_PACKET_SIZE];
     uint32_t encoded_frame_size_bytes = 0;
     bool res = toxav_ngc_audio_encode(tox_av_ngc_acoders_global,
                                       (const int16_t *)pcm_c,
                                       (const int32_t)sample_count_per_frame,
                                       (uint8_t *)enc_c, &encoded_frame_size_bytes);
     (*env)->ReleaseByteArrayElements(env, pcm, pcm_c, JNI_ABORT); /* abort to not copy back contents */
-    (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_COMMIT); /* DO copy back contents */
+
+    if((res == true) && ((jlong)encoded_frame_size_bytes <= (jlong)(*env)->GetArrayLength(env, encoded_frame_bytes)))
+    {
+        (*env)->SetByteArrayRegion(env, encoded_frame_bytes, 0, (jsize)encoded_frame_size_bytes, (const jbyte *)enc_c);
+    }
+    else
+    {
+        res = false;
+    }
 
     if(res == true)
     {
@@ -10354,6 +10399,15 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1audio_1decode(JNIEnv
     }
 
     if ((pcm_decoded == NULL) || (encoded_frame_bytes == NULL))
+    {
+        return (jint)-21;
+    }
+
+    /* toxav_ngc_audio_decode() can write the longest opus frame (120 ms) */
+    if ((encoded_frame_size_bytes <= 0)
+            || ((*env)->GetArrayLength(env, encoded_frame_bytes) < encoded_frame_size_bytes)
+            || ((jlong)(*env)->GetArrayLength(env, pcm_decoded) <
+                ((jlong)NGC_AUDIO_MAX_SAMPLES_PER_FRAME * 2 * ngc_audio_channels_global)))
     {
         return (jint)-21;
     }
