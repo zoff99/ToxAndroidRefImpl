@@ -3970,6 +3970,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_crgb2yuv(JNIEnv *env, jobject th
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
 
+
+    /* the loops below read w_rgba x h_rgba pixels of 4 bytes and write a
+     * YUV frame of w_yuv x h_yuv (as they are used, both are the same size) */
+    if((jnienv2 == NULL) || (w_rgba <= 0) || (h_rgba <= 0) || (w_rgba > 0x7fff) || (h_rgba > 0x7fff)
+            || (w_yuv < w_rgba) || (h_yuv < h_rgba) || (w_yuv > 0x7fff) || (h_yuv > 0x7fff)
+            || (jni_direct_buffer(jnienv2, rgba_buf, ((jlong)w_rgba * h_rgba) * 4) == NULL)
+            || (jni_direct_buffer(jnienv2, yuv_buf, (((jlong)w_yuv * h_yuv) * 3) / 2) == NULL))
+    {
+        return;
+    }
+
     uint8_t *video_buffer_rgba = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, rgba_buf);
     // jlong capacity_rgba = (*jnienv2)->GetDirectBufferCapacity(jnienv2, rgba_buf);
     // long video_buffer_rgba_size = (long)capacity_rgba;
