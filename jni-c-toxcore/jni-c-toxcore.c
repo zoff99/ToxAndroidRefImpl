@@ -6640,6 +6640,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1hash(JNIEnv *env, jobject t
     long capacity_hash = 0;
     uint8_t *data_buffer_c = NULL;
     long capacity_data = 0;
+
+    if(hash_buffer == NULL)
+    {
+        return -2;
+    }
+
     hash_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, hash_buffer);
     capacity_hash = (*env)->GetDirectBufferCapacity(env, hash_buffer);
 
@@ -6654,7 +6660,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1hash(JNIEnv *env, jobject t
         capacity_data = (*env)->GetDirectBufferCapacity(env, data_buffer);
     }
 
-    if(capacity_data < data_length)
+    if((data_length < 0) || (capacity_data < data_length))
     {
         return -3;
     }
