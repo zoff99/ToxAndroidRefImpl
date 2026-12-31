@@ -28,8 +28,8 @@ apply plugin: 'com.jfrog.bintray'
  *
  *
  */
-def maven_artefact_version = '1.0.227'
-project.ext.set("maven_artefact_int_version", 10227)
+def maven_artefact_version = '1.0.228'
+project.ext.set("maven_artefact_int_version", 10228)
 /*
  *
  *
