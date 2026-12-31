@@ -469,6 +469,7 @@ jmethodID android_tox_callback_friend_request_cb_method = NULL;
 jmethodID android_tox_callback_friend_message_cb_method = NULL;
 jmethodID android_tox_callback_friend_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_sync_message_v2_cb_method = NULL;
+jmethodID android_tox_callback_friend_correct_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_read_receipt_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_file_recv_control_cb_method = NULL;
 jmethodID android_tox_callback_file_chunk_request_cb_method = NULL;
@@ -549,6 +550,7 @@ void friend_message_cb(Tox *tox, uint32_t friend_number, TOX_MESSAGE_TYPE type, 
                        void *user_data);
 void friend_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_sync_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
+void friend_correct_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_read_receipt_message_v2_cb(Tox *tox, uint32_t friend_number, uint32_t ts_sec, const uint8_t *msgid);
 
 void file_recv_control_cb(Tox *tox, uint32_t friend_number, uint32_t file_number, TOX_FILE_CONTROL control,
@@ -2171,6 +2173,12 @@ void init_tox_callbacks()
     tox_callback_file_recv_chunk(tox_global, tox_utils_file_recv_chunk_cb);
     tox_utils_callback_friend_message_v2(tox_global, friend_message_v2_cb);
     tox_utils_callback_friend_sync_message_v2(tox_global, friend_sync_message_v2_cb);
+
+    if(android_tox_callback_friend_correct_message_v2_cb_method != NULL)
+    {
+        tox_utils_callback_friend_correct_message_v2(tox_global, friend_correct_message_v2_cb);
+    }
+
     tox_utils_callback_friend_read_receipt_message_v2(tox_global, friend_read_receipt_message_v2_cb);
     // -------- _callbacks_ --------
 #else
@@ -2754,6 +2762,88 @@ void android_tox_callback_friend_sync_message_v2_cb(uint32_t friend_number, cons
 void friend_sync_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len)
 {
     android_tox_callback_friend_sync_message_v2_cb(friend_number, raw_message, raw_message_len);
+}
+
+/*
+ * A friend has sent a new text for one of his older messages.
+ *
+ * HINT: if anything goes wrong here, then Java is not called. So there is no
+ *       receipt, and the friend sends the correction again later.
+ */
+void friend_correct_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len)
+{
+#ifdef TOX_MESSAGE_V2_ACTIVE
+
+    if((raw_message == NULL) || (raw_message_len < 1) || (raw_message_len > TOX_MAX_FILETRANSFER_SIZE_MSGV2))
+    {
+        return;
+    }
+
+    if((MainActivity == NULL) || (android_tox_callback_friend_correct_message_v2_cb_method == NULL))
+    {
+        return;
+    }
+
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if(jnienv2 == NULL)
+    {
+        return;
+    }
+
+    /* no calls into Java are allowed while an error of another callback is still active */
+    if((*jnienv2)->ExceptionCheck(jnienv2))
+    {
+        return;
+    }
+
+    uint8_t message_text[TOX_MAX_FILETRANSFER_SIZE_MSGV2];
+    uint32_t text_length = 0;
+
+    if(!tox_messagev2_get_message_text(raw_message, (uint32_t)raw_message_len, true, TOX_MESSAGEV2_ALTER_TYPE_CORRECT,
+                                       message_text, &text_length))
+    {
+        return;
+    }
+
+    jstring text_java = c_safe_string_from_java((const char *)message_text, text_length);
+
+    if(text_java == NULL)
+    {
+        return;
+    }
+
+    jbyteArray raw_message_java = (*jnienv2)->NewByteArray(jnienv2, (jsize)raw_message_len);
+
+    if(raw_message_java == NULL)
+    {
+        /* Java has not enough memory */
+        (*jnienv2)->ExceptionClear(jnienv2);
+        (*jnienv2)->DeleteLocalRef(jnienv2, text_java);
+        return;
+    }
+
+    (*jnienv2)->SetByteArrayRegion(jnienv2, raw_message_java, 0, (jsize)raw_message_len, (const jbyte *)raw_message);
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
+                                     android_tox_callback_friend_correct_message_v2_cb_method,
+                                     (jlong)friend_number,
+                                     text_java,
+                                     (jlong)text_length,
+                                     (jlong)tox_messagev2_get_ts_sec(raw_message),
+                                     (jlong)tox_messagev2_get_ts_ms(raw_message),
+                                     raw_message_java,
+                                     (jlong)raw_message_len);
+
+    /* an error in the Java code must not stay active, other callbacks still have to run after this one */
+    if((*jnienv2)->ExceptionCheck(jnienv2))
+    {
+        (*jnienv2)->ExceptionDescribe(jnienv2);
+        (*jnienv2)->ExceptionClear(jnienv2);
+    }
+
+    (*jnienv2)->DeleteLocalRef(jnienv2, text_java);
+    (*jnienv2)->DeleteLocalRef(jnienv2, raw_message_java);
+#endif
 }
 
 void android_tox_callback_friend_message_cb(uint32_t friend_number, TOX_MESSAGE_TYPE type, const uint8_t *message,
@@ -4530,6 +4620,16 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
             "android_tox_callback_friend_message_v2_cb_method", "(JLjava/lang/String;JJJ[BJ)V");
     android_tox_callback_friend_sync_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
             "android_tox_callback_friend_sync_message_v2_cb_method", "(JJJ[BJ[BJ)V");
+    android_tox_callback_friend_correct_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_friend_correct_message_v2_cb_method", "(JLjava/lang/String;JJJ[BJ)V");
+
+    /* an app that does not have this method yet must still start */
+    if(android_tox_callback_friend_correct_message_v2_cb_method == NULL)
+    {
+        (*env)->ExceptionClear(env);
+        dbg(1, "this app can not handle corrections of messages");
+    }
+
     android_tox_callback_friend_read_receipt_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
             "android_tox_callback_friend_read_receipt_message_v2_cb_method", "(JJ[B)V");
     android_tox_callback_file_recv_control_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
@@ -7425,8 +7525,184 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1te
 }
 
 
-// bool tox_messagev2_get_message_alter_id(uint8_t *raw_message, uint8_t *alter_id);
-// uint8_t tox_messagev2_get_alter_type(uint8_t *raw_message);
+/*
+ * MessageV2 corrections: a new text for a message that was sent before.
+ *
+ * HINT: texts are given as UTF-8 bytes in a ByteBuffer and not as a String.
+ *       So this is the same code for Android and for the desktop.
+ */
+
+/*
+ * Gives the bytes of a raw correction, or NULL if the buffer from Java is too
+ * small or if this can not be a correction with at least 1 byte of text.
+ */
+static uint8_t *jni_raw_correction(JNIEnv *env, jobject raw_message_buffer, jlong raw_message_len)
+{
+    const jlong shortest = (jlong)tox_messagev2_size(1, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                           TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+    const jlong longest = (jlong)tox_messagev2_size(TOX_MESSAGEV2_MAX_TEXT_LENGTH, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                          TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+
+    if((raw_message_len < shortest) || (raw_message_len > longest))
+    {
+        return NULL;
+    }
+
+    return jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+}
+
+/*
+ * Makes the raw message for a correction.
+ *
+ * alter_id_buffer:    the id (hash) of the message to correct
+ * raw_message_buffer: the raw message is written here. It needs space for
+ *                     tox_messagev2_size(text_length, TOX_FILE_KIND_MESSAGEV2_ALTER, 1) bytes
+ * msgid_buffer:       the id (hash) of the correction itself is written here
+ *
+ * returns the length of the raw message in bytes, or a negative number on any error
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1correct_1wrap(JNIEnv *env, jobject thiz,
+        jobject message_text_buffer, jlong text_length,
+        jobject alter_id_buffer, jlong ts_sec, jlong ts_ms,
+        jobject raw_message_buffer, jobject msgid_buffer)
+{
+    TRACE_LOGGER();
+
+    if((text_length < 1) || (text_length > TOX_MESSAGEV2_MAX_TEXT_LENGTH))
+    {
+        return (jlong)-1;
+    }
+
+    if((ts_sec < 0) || (ts_sec > UINT32_MAX) || (ts_ms < 0) || (ts_ms > UINT16_MAX))
+    {
+        return (jlong)-2;
+    }
+
+    const jlong raw_message_len = (jlong)tox_messagev2_size((uint32_t)text_length, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                                  TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+    const uint8_t *message_text = jni_direct_buffer(env, message_text_buffer, text_length);
+    const uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *raw_message = jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+    uint8_t *msgid = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((message_text == NULL) || (alter_id == NULL) || (raw_message == NULL) || (msgid == NULL))
+    {
+        return (jlong)-3;
+    }
+
+    if(!tox_messagev2_correct_wrap((uint32_t)text_length, message_text, alter_id, (uint32_t)ts_sec, (uint16_t)ts_ms,
+                                   raw_message, msgid))
+    {
+        return (jlong)-4;
+    }
+
+    return raw_message_len;
+}
+
+/*
+ * Gives the id (hash) of the message that this correction is for.
+ *
+ * returns 0 if OK, or a negative number if this is not a good correction
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1alter_1id(JNIEnv *env, jobject thiz,
+        jobject raw_message_buffer, jlong raw_message_len, jobject alter_id_buffer)
+{
+    TRACE_LOGGER();
+    const uint8_t *raw_message = jni_raw_correction(env, raw_message_buffer, raw_message_len);
+    uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((raw_message == NULL) || (alter_id == NULL))
+    {
+        return (jint)-1;
+    }
+
+    /* the other type is "delete", and that is not supported */
+    if(tox_messagev2_get_alter_type(raw_message) != TOX_MESSAGEV2_ALTER_TYPE_CORRECT)
+    {
+        return (jint)-2;
+    }
+
+    if(!tox_messagev2_get_message_alter_id(raw_message, alter_id))
+    {
+        return (jint)-3;
+    }
+
+    return (jint)0;
+}
+
+/* a friend number from Java that is too large must not become the number of another friend */
+static bool jni_is_friend_number(jlong friend_number)
+{
+    return (friend_number >= 0) && (friend_number < UINT32_MAX);
+}
+
+/*
+ * returns 1 if this friend (or relay) can handle corrections, otherwise 0
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1can_1correct_1message_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if((tox_global == NULL) || (!jni_is_friend_number(friend_number)))
+    {
+        return (jint)0;
+    }
+
+    if(tox_util_friend_can_correct_message_v2(tox_global, (uint32_t)friend_number))
+    {
+        return (jint)1;
+    }
+
+#endif
+    return (jint)0;
+}
+
+/*
+ * Sends a raw message that was made with tox_messagev2_correct_wrap(). Use the
+ * same raw message again to resend it.
+ *
+ * returns 0 if it was sent, or a negative number on any error
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1correct_1message_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number, jobject raw_message_buffer, jlong raw_message_len)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if(tox_global == NULL)
+    {
+        return (jint)-1;
+    }
+
+    if(!jni_is_friend_number(friend_number))
+    {
+        return (jint)-2;
+    }
+
+    const uint8_t *raw_message = jni_raw_correction(env, raw_message_buffer, raw_message_len);
+
+    if(raw_message == NULL)
+    {
+        return (jint)-3;
+    }
+
+    if(!tox_util_friend_send_correct_message_v2(tox_global, (uint32_t)friend_number, raw_message,
+            (uint32_t)raw_message_len))
+    {
+        return (jint)-4;
+    }
+
+    return (jint)0;
+#else
+    return (jint)-99;
+#endif
+}
 
 
 #endif
