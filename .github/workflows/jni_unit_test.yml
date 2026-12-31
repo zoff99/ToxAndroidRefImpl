@@ -1,0 +1,31 @@
+name: jni unit test
+
+# Runs the tests in jni-c-toxcore/unit_test/: single functions of
+# jni-c-toxcore.c with a fake toxcore and a fake Java, and with the
+# address sanitizer. No toxcore and no other library is needed.
+# The tests with a real toxcore are in jni_coverage.yml.
+
+on:
+  push:
+    paths-ignore:
+     - 'README.md'
+  pull_request:
+    paths-ignore:
+     - 'README.md'
+  workflow_dispatch:
+
+jobs:
+
+  jni_unit_test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # HINT: "make asan" does a "make clean" first. So the functions are
+      #       always taken out of the current jni-c-toxcore.c, and not from
+      #       the older copies in the repository
+      - name: run the unit tests
+        run: |
+          cd jni-c-toxcore/unit_test/
+          make asan
