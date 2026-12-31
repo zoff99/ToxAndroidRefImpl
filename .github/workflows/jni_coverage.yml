@@ -85,8 +85,10 @@ jobs:
       - name: get coverage
         run: |
           cd jni-c-toxcore/filc_test/_build_coverage/
+          # "all": gcovr 7.0 can not read some gcov lines of a file with more
+          # than 9999 lines. Those lines are not needed for the result.
           gcovr -r ../.. --filter '.*/jni-c-toxcore\.c$' --exclude '.*/filc_test/.*' \
-            --gcov-ignore-parse-errors=negative_hits.warn \
+            --gcov-ignore-parse-errors=all \
             -s --txt "$GITHUB_WORKSPACE"/jni_coverage_report.txt . \
             > "$GITHUB_WORKSPACE"/gcovr_stdout.txt 2> "$GITHUB_WORKSPACE"/gcovr_stderr.txt || true
           cd "$GITHUB_WORKSPACE"

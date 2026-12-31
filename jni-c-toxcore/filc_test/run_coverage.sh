@@ -24,7 +24,9 @@ rc=$?
 cd "$BUILD_DIR" || exit 2
 echo ""
 echo "coverage of jni-c-toxcore.c:"
+# "all": gcovr 7.0 can not read some gcov lines of a file with more than
+# 9999 lines. Those lines are not needed for the result.
 gcovr -r "$_HOME_"/.. --filter '.*/jni-c-toxcore\.c$' --exclude '.*/filc_test/.*' \
-    --gcov-ignore-parse-errors=negative_hits.warn -s --txt /dev/null . 2>&1 | grep -E '^(lines|functions|branches):'
+    --gcov-ignore-parse-errors=all -s --txt /dev/null . 2>&1 | grep -E '^(lines|functions|branches):'
 
 exit $rc
