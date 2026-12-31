@@ -88,6 +88,13 @@ void fj_clear_calls(void);
 /* run a C function whenever the Java method is called (on the calling thread,
  * after the call is recorded). Java code often calls back into JNI there. */
 void fj_set_hook(const char *method, fj_hook_cb *hook);
+/* act like an older app: this method does not exist. The glue code gets NULL
+ * and a pending exception when it looks for it. NULL: hide nothing */
+void fj_hide_method(const char *method);
+/* a Java exception is thrown, use this in a hook */
+void fj_throw(void);
+/* true if an exception is still pending on this thread */
+bool fj_exception_is_pending(void);
 /* print the text of TrifaToxService.logger() calls */
 void fj_set_verbose(bool verbose);
 

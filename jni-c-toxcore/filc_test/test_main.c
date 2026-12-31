@@ -971,6 +971,238 @@ static void test_message_v2_send(void)
     test_end();
 }
 
+/* ---- corrections: a new text for an older MessageV2 ---- */
+
+#define CORRECTION_CALLBACK "android_tox_callback_friend_correct_message_v2_cb_method"
+/* id, seconds, milliseconds, type, id of the older message: they are in front of the text */
+#define RAW_CORRECTION_HEADER_SIZE (32 + 4 + 2 + 1 + 32)
+
+/* a text with letters of 1, 2, 3 and 4 bytes that has exactly this many bytes */
+static void fill_text(uint8_t *text, size_t len)
+{
+    static const char letters[] = "a\xc3\xa4\xe4\xb8\xad\xf0\x9f\x98\x80"; /* 10 bytes */
+    size_t i = 0;
+
+    while (i + 10 <= len) {
+        memcpy(text + i, letters, 10);
+        i += 10;
+    }
+
+    memset(text + i, 'x', len - i);
+}
+
+static int want_correction_calls = 0;
+static int want_receipts_v2 = 0;
+
+static bool cond_correction_calls(void)
+{
+    return fj_call_count(CORRECTION_CALLBACK) == want_correction_calls;
+}
+
+static bool cond_receipts_v2(void)
+{
+    return fj_call_count("android_tox_callback_friend_read_receipt_message_v2_cb_method") == want_receipts_v2;
+}
+
+static bool cond_remote_send_done(void)
+{
+    return remote_send_done;
+}
+
+static jobject new_buffer_with(const void *bytes, size_t len)
+{
+    jobject buffer = fj_new_direct_buffer(len);
+    memcpy(fj_bytes(buffer), bytes, len);
+    return buffer;
+}
+
+/* the friend sends these bytes as a correction */
+static void remote_send_correction(const uint8_t *raw, size_t raw_len)
+{
+    remote_send_data = raw;
+    remote_send_size = raw_len;
+    remote_send_done = false;
+    tox_file_send(remote, remote_friend, TOX_FILE_KIND_MESSAGEV2_ALTER, raw_len, raw, (const uint8_t *)"messagev2.txt", 13,
+                  NULL);
+    CHECK(pump_until(cond_remote_send_done, 30000));
+}
+
+/* Makes a correction like the app, sends it to the friend, gets the receipt
+ * for it, and then gets the same correction from the friend. */
+static void correction_there_and_back(size_t text_len)
+{
+    uint8_t text[TOX_MESSAGEV2_MAX_TEXT_LENGTH];
+    uint8_t alter_id[TOX_PUBLIC_KEY_SIZE];
+    fill_text(text, text_len);
+    fill_pattern(alter_id, sizeof(alter_id), 3);
+
+    /* HINT: all buffers have exactly the needed size, so that every byte too much is found */
+    const jlong raw_len = J(tox_1messagev2_1size)(env, thiz, (jlong)text_len, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                          TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+    CHECK(raw_len == (jlong)(RAW_CORRECTION_HEADER_SIZE + text_len));
+    jobject raw = fj_new_direct_buffer((size_t)raw_len);
+    jobject msgid = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, new_buffer_with(text, text_len), (jlong)text_len,
+                                           new_buffer_with(alter_id, sizeof(alter_id)), 1700000001, 789, raw,
+                                           msgid) == raw_len);
+
+    /* read it again */
+    jobject id_back = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    jobject text_back = fj_new_direct_buffer((size_t)raw_len);
+    CHECK(J(tox_1messagev2_1get_1message_1alter_1id)(env, thiz, raw, raw_len, id_back) == 0);
+    CHECK(memcmp(fj_bytes(id_back), alter_id, sizeof(alter_id)) == 0);
+    CHECK(J(tox_1messagev2_1get_1ts_1sec)(env, thiz, raw) == 1700000001);
+    CHECK(J(tox_1messagev2_1get_1ts_1ms)(env, thiz, raw) == 789);
+    CHECK(J(tox_1messagev2_1get_1message_1text)(env, thiz, raw, raw_len, 1, TOX_MESSAGEV2_ALTER_TYPE_CORRECT,
+            text_back) == (jlong)text_len);
+    CHECK(memcmp(fj_bytes(text_back), text, text_len) == 0);
+
+    /* app -> friend */
+    remote_file_done = false;
+    want_raw_message = fj_bytes(raw);
+    want_raw_message_len = (size_t)raw_len;
+    CHECK(J(tox_1util_1friend_1send_1correct_1message_1v2)(env, thiz, 0, raw, raw_len) == 0);
+    CHECK(pump_until(cond_remote_raw_message, 30000));
+    CHECK(remote_file_kind == TOX_FILE_KIND_MESSAGEV2_ALTER);
+
+    /* the receipt for the correction: its id, and the time */
+    uint8_t receipt[32 + 4 + 2] = {0};
+    memcpy(receipt, fj_bytes(msgid), TOX_PUBLIC_KEY_SIZE);
+    want_receipts_v2 = fj_call_count("android_tox_callback_friend_read_receipt_message_v2_cb_method") + 1;
+    remote_send_data = receipt;
+    remote_send_size = sizeof(receipt);
+    remote_send_done = false;
+    tox_file_send(remote, remote_friend, TOX_FILE_KIND_MESSAGEV2_ANSWER, sizeof(receipt), receipt,
+                  (const uint8_t *)"messagev2ack.txt", 16, NULL);
+    CHECK(pump_until(cond_receipts_v2, 30000));
+
+    /* friend -> app */
+    want_correction_calls = fj_call_count(CORRECTION_CALLBACK) + 1;
+    remote_send_correction(fj_bytes(raw), (size_t)raw_len);
+    CHECK(pump_until(cond_correction_calls, 30000));
+    const fj_call *call = fj_last_call(CORRECTION_CALLBACK);
+    CHECK(call != NULL);
+
+    if (call != NULL) {
+        CHECK(call->args[0].i == 0);
+        CHECK(call->args[1].len == text_len && memcmp(call->args[1].str, text, text_len) == 0);
+        CHECK(call->args[2].i == (int64_t)text_len);
+        CHECK(call->args[3].i == 1700000001);
+        CHECK(call->args[4].i == 789);
+        CHECK(call->args[5].len == (size_t)raw_len && memcmp(call->args[5].bytes, fj_bytes(raw), (size_t)raw_len) == 0);
+        CHECK(call->args[6].i == raw_len);
+    }
+}
+
+static void test_correction_wrong_arguments(void)
+{
+    const jlong raw_len = RAW_CORRECTION_HEADER_SIZE + 10;
+    jobject raw = fj_new_direct_buffer((size_t)raw_len);
+    jobject text = fj_new_direct_buffer(10);
+    jobject id = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+
+    /* each buffer once too small, not direct, and null */
+    for (int kind = 1; kind < BUFFER_KINDS; ++kind) {
+        CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, buffer_kind(kind, 10), 10, id, 1, 1, raw, id) < 0);
+        CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, buffer_kind(kind, TOX_PUBLIC_KEY_SIZE), 1, 1, raw, id) < 0);
+        CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, 1, buffer_kind(kind, (size_t)raw_len), id) < 0);
+        CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, 1, raw, buffer_kind(kind, TOX_PUBLIC_KEY_SIZE)) < 0);
+        CHECK(J(tox_1messagev2_1get_1message_1alter_1id)(env, thiz, buffer_kind(kind, (size_t)raw_len), raw_len, id) < 0);
+        CHECK(J(tox_1messagev2_1get_1message_1alter_1id)(env, thiz, raw, raw_len, buffer_kind(kind, TOX_PUBLIC_KEY_SIZE)) < 0);
+        CHECK(J(tox_1util_1friend_1send_1correct_1message_1v2)(env, thiz, 0, buffer_kind(kind, (size_t)raw_len), raw_len) < 0);
+    }
+
+    /* only 1 byte is missing */
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, 1, fj_new_direct_buffer((size_t)raw_len - 1), id) < 0);
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, fj_new_direct_buffer(9), 10, id, 1, 1, raw, id) < 0);
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, 1, raw, fj_new_direct_buffer(31)) < 0);
+
+    /* lengths and times that can not be */
+    jobject large = fj_new_direct_buffer(10000);
+    const jlong bad_lengths[] = {0, -1, TOX_MESSAGEV2_MAX_TEXT_LENGTH + 1, INT32_MAX, INT64_MAX, INT64_MIN, 0x100000001LL};
+
+    for (size_t i = 0; i < sizeof(bad_lengths) / sizeof(bad_lengths[0]); ++i) {
+        CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, large, bad_lengths[i], id, 1, 1, large, id) < 0);
+        CHECK(J(tox_1messagev2_1get_1message_1alter_1id)(env, thiz, large, bad_lengths[i], id) < 0
+              || bad_lengths[i] == TOX_MESSAGEV2_MAX_TEXT_LENGTH + 1);
+        CHECK(J(tox_1util_1friend_1send_1correct_1message_1v2)(env, thiz, 0, large, bad_lengths[i]) < 0
+              || bad_lengths[i] == TOX_MESSAGEV2_MAX_TEXT_LENGTH + 1);
+    }
+
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, -1, 1, raw, id) < 0);
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 0x100000000LL, 1, raw, id) < 0);
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, -1, raw, id) < 0);
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, 65536, raw, id) < 0);
+
+    /* friends that do not exist. 0x100000000 must not be friend 0 */
+    CHECK(J(tox_1messagev2_1correct_1wrap)(env, thiz, text, 10, id, 1, 1, raw, id) == raw_len);
+    const jlong bad_friends[] = {-1, 4242, UINT32_MAX, 0x100000000LL, INT64_MIN, INT64_MAX};
+
+    for (size_t i = 0; i < sizeof(bad_friends) / sizeof(bad_friends[0]); ++i) {
+        CHECK(J(tox_1util_1friend_1can_1correct_1message_1v2)(env, thiz, bad_friends[i]) == 0);
+        CHECK(J(tox_1util_1friend_1send_1correct_1message_1v2)(env, thiz, bad_friends[i], raw, raw_len) < 0);
+    }
+}
+
+static void hook_throw(JNIEnv *e, const fj_call *call)
+{
+    fj_throw();
+}
+
+/* the friend sends broken corrections, and the Java code of the app throws an exception */
+static void test_correction_from_a_bad_friend(void)
+{
+    static uint8_t raw[TOX_MAX_FILETRANSFER_SIZE_MSGV2];
+    const int calls_before = fj_call_count(CORRECTION_CALLBACK);
+
+    /* too short, without text, too long, and of the type "delete" */
+    memset(raw, TOX_MESSAGEV2_ALTER_TYPE_CORRECT, sizeof(raw));
+    remote_send_correction(raw, 1);
+    remote_send_correction(raw, RAW_CORRECTION_HEADER_SIZE);
+    remote_send_correction(raw, sizeof(raw));
+    memset(raw, 0, sizeof(raw));
+    remote_send_correction(raw, 100);
+    pump(500);
+    CHECK(fj_call_count(CORRECTION_CALLBACK) == calls_before);
+
+    /* bytes that are not good UTF-8, and a 0 in the text */
+    memset(raw, 0xff, sizeof(raw));
+    raw[32 + 4 + 2] = TOX_MESSAGEV2_ALTER_TYPE_CORRECT;
+    raw[RAW_CORRECTION_HEADER_SIZE + 3] = 0;
+    want_correction_calls = calls_before + 1;
+    remote_send_correction(raw, 100);
+    CHECK(pump_until(cond_correction_calls, 30000));
+
+    fj_set_hook(CORRECTION_CALLBACK, hook_throw);
+    want_correction_calls = calls_before + 2;
+    remote_send_correction(raw, 100);
+    CHECK(pump_until(cond_correction_calls, 30000));
+    CHECK(!fj_exception_is_pending());
+    fj_set_hook(CORRECTION_CALLBACK, NULL);
+}
+
+static void test_message_v2_corrections(void)
+{
+    test_start("MessageV2 corrections");
+    CHECK(J(tox_1util_1friend_1can_1correct_1message_1v2)(env, thiz, 0) == 1);
+    correction_there_and_back(1);
+    correction_there_and_back(100);
+    correction_there_and_back(TOX_MESSAGEV2_MAX_TEXT_LENGTH);
+    test_correction_wrong_arguments();
+    test_correction_from_a_bad_friend();
+    test_end();
+}
+
+/* tox does not run: the functions must do nothing */
+static void test_corrections_without_tox(void)
+{
+    test_start("MessageV2 corrections without tox");
+    jobject raw = fj_new_direct_buffer(100);
+    CHECK(J(tox_1util_1friend_1can_1correct_1message_1v2)(env, thiz, 0) == 0);
+    CHECK(J(tox_1util_1friend_1send_1correct_1message_1v2)(env, thiz, 0, raw, 100) < 0);
+    test_end();
+}
+
 static int want_remote_v3 = 0;
 
 static void test_message_v2_v3(void)
@@ -1312,7 +1544,9 @@ static void test_passphrase_and_restart(void)
     CHECK(J(tox_1savedata_1check_1passphrase)(env, thiz, dir, fj_new_string("test passphrase")) != 0);
     CHECK(J(tox_1savedata_1check_1passphrase)(env, thiz, dir, fj_new_string("the new passphrase")) == 0);
 
-    /* the app starts tox again: the profile with our friend is loaded */
+    /* the app starts tox again: the profile with our friend is loaded.
+     * this time it is an older app, that knows nothing about corrections */
+    fj_hide_method(CORRECTION_CALLBACK);
     J(init)(env, thiz, dir, 1, 0, 0, fj_new_string("127.0.0.1"), 9050, fj_new_string("the new passphrase"), 0, 0, 500, 40,
             8000, 48000, 1);
     J(init_1tox_1callbacks)(env, thiz);
@@ -1322,6 +1556,20 @@ static void test_passphrase_and_restart(void)
     jstring friend_name = J(tox_1friend_1get_1name)(env, thiz, 0);
     CHECK(friend_name != NULL && strcmp(fj_string_utf(friend_name), "remote peer") == 0);
     pump(1000);
+    uint8_t dht_id[TOX_PUBLIC_KEY_SIZE];
+    char dht_hex[TOX_PUBLIC_KEY_SIZE * 2 + 1];
+    tox_self_get_dht_id(remote, dht_id);
+    to_hex(dht_hex, dht_id, sizeof(dht_id));
+    J(bootstrap_1single)(env, thiz, fj_new_string("127.0.0.1"), fj_new_string(dht_hex),
+                         (long)tox_self_get_udp_port(remote, NULL));
+    CHECK(pump_until(cond_friends_connected, 120000));
+    static uint8_t correction[100];
+    memset(correction, TOX_MESSAGEV2_ALTER_TYPE_CORRECT, sizeof(correction));
+    const int correction_calls = fj_call_count(CORRECTION_CALLBACK);
+    remote_send_correction(correction, sizeof(correction));
+    pump(500);
+    CHECK(fj_call_count(CORRECTION_CALLBACK) == correction_calls);
+    fj_hide_method(NULL);
     CHECK(J(tox_1friend_1delete)(env, thiz, 0) >= 0);
     J(tox_1friend_1delete)(env, thiz, 0);
     J(tox_1friend_1delete)(env, thiz, 4242);
@@ -1346,6 +1594,7 @@ int main(int argc, char **argv)
     thiz = fj_this();
     remote_start();
 
+    test_corrections_without_tox();
     test_load_and_init();
     test_name_and_status();
     test_go_online_and_add_friend();
@@ -1355,12 +1604,14 @@ int main(int argc, char **argv)
     test_hash_and_buffers();
     test_getters();
     test_message_v2_send();
+    test_message_v2_corrections();
     test_message_v2_v3();
     test_conference();
     test_group();
     test_ngc_codecs();
     test_av_call();
     test_save_and_kill();
+    test_corrections_without_tox();
     test_passphrase_and_restart();
 
     toxav_kill(remote_av);

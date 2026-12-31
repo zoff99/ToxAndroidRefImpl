@@ -73,6 +73,7 @@ static jobject fj_this_object = NULL;
 
 static __thread bool fj_thread_attached = false;
 static __thread bool fj_exception_pending = false;
+static const char *fj_hidden_method = NULL;
 
 static const struct JNINativeInterface_ fj_functions;
 static const struct JNIInvokeInterface_ fj_invoke;
@@ -113,6 +114,21 @@ void fj_clear_violations(void)
 void fj_set_verbose(bool verbose)
 {
     fj_verbose = verbose;
+}
+
+void fj_hide_method(const char *method)
+{
+    fj_hidden_method = method;
+}
+
+void fj_throw(void)
+{
+    fj_exception_pending = true;
+}
+
+bool fj_exception_is_pending(void)
+{
+    return fj_exception_pending;
 }
 
 static void *fj_alloc(size_t size)
@@ -293,6 +309,16 @@ static jmethodID fj_get_method(JNIEnv *env, const char *func, jclass clazz, cons
 
     if (name == NULL || sig == NULL || sig[0] != '(' || strchr(sig, ')') == NULL) {
         fj_violation("%s: bad method name or signature", func);
+        return NULL;
+    }
+
+    if (fj_exception_pending) {
+        fj_violation("%s: called with a pending exception", func);
+    }
+
+    if (fj_hidden_method != NULL && strcmp(name, fj_hidden_method) == 0) {
+        /* a real JVM throws NoSuchMethodError */
+        fj_exception_pending = true;
         return NULL;
     }
 
