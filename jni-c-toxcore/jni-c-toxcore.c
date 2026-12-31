@@ -7532,6 +7532,78 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1al
     return (jint)0;
 }
 
+/* a friend number from Java that is too large must not become the number of another friend */
+static bool jni_is_friend_number(jlong friend_number)
+{
+    return (friend_number >= 0) && (friend_number < UINT32_MAX);
+}
+
+/*
+ * returns 1 if this friend (or relay) can handle corrections, otherwise 0
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1can_1correct_1message_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if((tox_global == NULL) || (!jni_is_friend_number(friend_number)))
+    {
+        return (jint)0;
+    }
+
+    if(tox_util_friend_can_correct_message_v2(tox_global, (uint32_t)friend_number))
+    {
+        return (jint)1;
+    }
+
+#endif
+    return (jint)0;
+}
+
+/*
+ * Sends a raw message that was made with tox_messagev2_correct_wrap(). Use the
+ * same raw message again to resend it.
+ *
+ * returns 0 if it was sent, or a negative number on any error
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1correct_1message_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number, jobject raw_message_buffer, jlong raw_message_len)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if(tox_global == NULL)
+    {
+        return (jint)-1;
+    }
+
+    if(!jni_is_friend_number(friend_number))
+    {
+        return (jint)-2;
+    }
+
+    const uint8_t *raw_message = jni_raw_correction(env, raw_message_buffer, raw_message_len);
+
+    if(raw_message == NULL)
+    {
+        return (jint)-3;
+    }
+
+    if(!tox_util_friend_send_correct_message_v2(tox_global, (uint32_t)friend_number, raw_message,
+            (uint32_t)raw_message_len))
+    {
+        return (jint)-4;
+    }
+
+    return (jint)0;
+#else
+    return (jint)-99;
+#endif
+}
+
 
 #endif
 /*
