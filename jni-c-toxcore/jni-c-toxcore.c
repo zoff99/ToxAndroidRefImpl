@@ -1494,6 +1494,36 @@ static char *jni_pw_copy_string(JNIEnv *env, jstring str_j, size_t *out_len)
     return copy;
 }
 
+static Tox *new_tox(const struct Tox_Options *options, TOX_ERR_NEW *error)
+{
+#ifdef TOX_HAVE_TOXUTIL
+    return tox_utils_new(options, error);
+#else
+    return tox_new(options, error);
+#endif
+}
+
+/*
+ * Starts Tox. A computer without IPv6 can not open the network port with IPv6 on,
+ * so then we try it again without IPv6.
+ * return NULL on failure
+ */
+static Tox *new_tox_with_or_without_ipv6(struct Tox_Options *options, TOX_ERR_NEW *error)
+{
+    Tox *tox = new_tox(options, error);
+
+    if ((tox == NULL) && (*error == TOX_ERR_NEW_PORT_ALLOC) && (options->ipv6_enabled))
+    {
+        dbg(1, "create_tox:can not open the network port with IPv6, trying without IPv6");
+        options->ipv6_enabled = false;
+        tox = new_tox(options, error);
+        // HINT: if all ports were in use, then the next try must start with IPv6 again
+        options->ipv6_enabled = true;
+    }
+
+    return tox;
+}
+
 /*
  * return NULL on failure
  */
@@ -1730,11 +1760,7 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
         }
 
         dbg(9, "create_tox:1009:2");
-#ifdef TOX_HAVE_TOXUTIL
-        tox = tox_utils_new(&options, &error);
-#else
-        tox = tox_new(&options, &error);
-#endif
+        tox = new_tox_with_or_without_ipv6(&options, &error);
         dbg(9, "create_tox:1009:3 tox=%p error=%d", tox, error);
         int j = 0;
 
@@ -1749,11 +1775,7 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
 
             // could not allocate network port, sleep and try again ...
             c_sleep(150);
-#ifdef TOX_HAVE_TOXUTIL
-            tox = tox_utils_new(&options, &error);
-#else
-            tox = tox_new(&options, &error);
-#endif
+            tox = new_tox_with_or_without_ipv6(&options, &error);
             dbg(9, "create_tox:1009:4 tox=%p error=%d", tox, error);
         }
 
@@ -1762,11 +1784,7 @@ Tox *create_tox(int udp_enabled, int orbot_enabled, const char *proxy_host, uint
     else
     {
         dbg(9, "create_tox:1010");
-#ifdef TOX_HAVE_TOXUTIL
-        tox = tox_utils_new(&options, NULL);
-#else
-        tox = tox_new(&options, NULL);
-#endif
+        tox = new_tox_with_or_without_ipv6(&options, &error);
         dbg(9, "create_tox:1011 tox=%p", tox);
     }
 
