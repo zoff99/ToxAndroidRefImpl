@@ -7442,8 +7442,13 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1join_1av_1groupchat(JNIEn
         return (jlong)-21;
     }
 
-    cookie_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, cookie_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, cookie_buffer);
+    cookie_buffer_c = jni_direct_buffer(env, cookie_buffer, cookie_length);
+    (void)capacity;
+
+    if(cookie_buffer_c == NULL)
+    {
+        return (jlong)-21;
+    }
 
     int32_t res = toxav_join_av_groupchat(tox_global, (uint32_t)friend_number, cookie_buffer_c, (size_t)cookie_length,
                                         group_audio_callback_func, (void *)NULL);
@@ -8052,8 +8057,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1conference_1join(JNIEnv *en
         return -21;
     }
 
-    cookie_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, cookie_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, cookie_buffer);
+    cookie_buffer_c = jni_direct_buffer(env, cookie_buffer, cookie_length);
+    (void)capacity;
+
+    if((cookie_buffer_c == NULL) || (tox_global == NULL))
+    {
+        return -21;
+    }
+
     // dbg(0, "tox_conference_join:cookie length=%d", (int)capacity);
     // dbg(0, "tox_conference_join:cookie start byte=%d", (int)cookie_buffer_c[0]);
     // dbg(0, "tox_conference_join:cookie end byte=%d", (int)cookie_buffer_c[cookie_length - 1]);
@@ -8822,8 +8833,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1conference_1get_1id(JNIEnv 
         return -21;
     }
 
-    cookie_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, cookie_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, cookie_buffer);
+    cookie_buffer_c = jni_direct_buffer(env, cookie_buffer, TOX_CONFERENCE_ID_SIZE);
+    (void)capacity;
+
+    if(cookie_buffer_c == NULL)
+    {
+        return -21;
+    }
+
     bool res = tox_conference_get_id(tox_global, (uint32_t)conference_number, (uint8_t *)cookie_buffer_c);
 
     if(res == true)
@@ -9846,8 +9863,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1get_1chat_1id(JNIEnv
         return (jint)-21;
     }
 
-    chat_id_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, chat_id_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, chat_id_buffer);
+    chat_id_buffer_c = jni_direct_buffer(env, chat_id_buffer, TOX_GROUP_CHAT_ID_SIZE);
+    (void)capacity;
+
+    if(chat_id_buffer_c == NULL)
+    {
+        return (jint)-21;
+    }
+
     bool res = tox_group_get_chat_id(tox_global, (uint32_t)group_number, (uint8_t *)chat_id_buffer_c, NULL);
 
     if(res == true)
@@ -9882,8 +9905,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1by_1chat_1id(JNIEnv 
         return (jlong)-21;
     }
 
-    chat_id_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, chat_id_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, chat_id_buffer);
+    chat_id_buffer_c = jni_direct_buffer(env, chat_id_buffer, TOX_GROUP_CHAT_ID_SIZE);
+    (void)capacity;
+
+    if(chat_id_buffer_c == NULL)
+    {
+        return (jlong)-21;
+    }
+
     long res = tox_group_by_chat_id(tox_global, (uint8_t *)chat_id_buffer_c, NULL);
 
     if(res == (long)(UINT32_MAX))
