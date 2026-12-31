@@ -5787,9 +5787,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1message
     }
 
     /* toxcore writes the raw message, its id and its length into these.
-     * The raw message can be as long as the longest MessageV2. */
+     * HINT: do not use TOX_MAX_FILETRANSFER_SIZE_MSGV2 here. That value is
+     *       larger in toxcore than in the Java code. */
+    const jlong longest_raw_message = (jlong)tox_messagev2_size(TOX_MESSAGEV2_MAX_TEXT_LENGTH,
+                                      TOX_FILE_KIND_MESSAGEV2_SEND, 0);
     uint8_t *raw_message_back_buffer_c = jni_direct_buffer(env, raw_message_back_buffer,
-                                         TOX_MAX_FILETRANSFER_SIZE_MSGV2);
+                                         longest_raw_message);
     uint8_t *msgid_back_buffer_c = jni_direct_buffer(env, msgid_back_buffer, TOX_PUBLIC_KEY_SIZE);
     uint8_t *raw_msg_len_back_c_2 = jni_direct_buffer(env, raw_msg_len_back, 2);
     (void)capacity;
