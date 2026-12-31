@@ -117,6 +117,7 @@ static size_t remote_last_lossless_len = 0;
 static uint8_t remote_file[70000];
 static uint64_t remote_file_received = 0;
 static uint64_t remote_file_size = 0;
+static uint32_t remote_file_kind = 0;
 static bool remote_file_done = false;
 static const uint8_t *remote_send_data = NULL;
 static size_t remote_send_size = 0;
@@ -151,6 +152,7 @@ static void remote_file_recv_cb(Tox *tox, uint32_t friend_number, uint32_t file_
                                 uint64_t file_size, const uint8_t *filename, size_t filename_length, void *user_data)
 {
     remote_file_size = file_size;
+    remote_file_kind = kind;
     remote_file_received = 0;
     remote_file_done = false;
     tox_file_control(tox, friend_number, file_number, TOX_FILE_CONTROL_RESUME, NULL);
@@ -904,6 +906,71 @@ static void test_getters(void)
     test_end();
 }
 
+/* The size of the buffer that the Java code of the apps allocates for a raw
+ * MessageV2 (TOX_MAX_FILETRANSFER_SIZE_MSGV2 in ToxVars.java).
+ * HINT: do not use the value from tox.h here, that one is larger. A test with
+ *       the larger value does not see it when the glue code refuses the
+ *       buffer of the apps. */
+#define JAVA_RAW_MESSAGE_V2_SIZE (4096 + 32 + 4 + 2 + 1)
+/* id, seconds and milliseconds: they are in front of the text */
+#define RAW_MESSAGE_V2_HEADER_SIZE (32 + 4 + 2)
+/* tox_util_friend_send_message_v2() returns this when the message was sent */
+#define MESSAGE_V2_SENT_OK (-9999)
+
+static const uint8_t *want_raw_message = NULL;
+static size_t want_raw_message_len = 0;
+
+static bool cond_remote_raw_message(void)
+{
+    return remote_file_done
+           && remote_file_received == want_raw_message_len
+           && memcmp(remote_file, want_raw_message, want_raw_message_len) == 0;
+}
+
+/* Sends a text of this length as MessageV2, with the same buffers as the
+ * apps, and checks that the other end gets it. */
+static void send_message_v2_like_the_app(size_t text_len)
+{
+    char text[TOX_MESSAGEV2_MAX_TEXT_LENGTH + 1];
+    memset(text, 'x', text_len);
+    text[text_len] = '\0';
+
+    jobject raw = fj_new_direct_buffer(JAVA_RAW_MESSAGE_V2_SIZE);
+    jobject raw_len = fj_new_direct_buffer(2);
+    jobject msgid = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    remote_file_done = false;
+
+    const jlong result = J(tox_1util_1friend_1send_1message_1v2)(env, thiz, 0, 0, 1700000000, fj_new_string(text),
+                         (jlong)text_len, raw, raw_len, msgid);
+    CHECK(result == MESSAGE_V2_SENT_OK);
+
+    if (result != MESSAGE_V2_SENT_OK)
+    {
+        return;
+    }
+
+    /* the length comes back as 2 bytes, the low byte first */
+    const uint8_t *len_bytes = (const uint8_t *)fj_bytes(raw_len);
+    want_raw_message = (const uint8_t *)fj_bytes(raw);
+    want_raw_message_len = (size_t)len_bytes[0] + ((size_t)len_bytes[1] * 256);
+    CHECK(want_raw_message_len == RAW_MESSAGE_V2_HEADER_SIZE + text_len);
+    CHECK(memcmp(want_raw_message, fj_bytes(msgid), TOX_PUBLIC_KEY_SIZE) == 0);
+
+    /* a MessageV2 is sent as a file of a special kind */
+    CHECK(pump_until(cond_remote_raw_message, 30000));
+    CHECK(remote_file_kind == TOX_FILE_KIND_MESSAGEV2_SEND);
+    CHECK(memcmp(remote_file + RAW_MESSAGE_V2_HEADER_SIZE, text, text_len) == 0);
+}
+
+static void test_message_v2_send(void)
+{
+    test_start("send a MessageV2 with the buffers of the apps");
+    send_message_v2_like_the_app(1);
+    send_message_v2_like_the_app(100);
+    send_message_v2_like_the_app(TOX_MESSAGEV2_MAX_TEXT_LENGTH);
+    test_end();
+}
+
 static int want_remote_v3 = 0;
 
 static void test_message_v2_v3(void)
@@ -1287,6 +1354,7 @@ int main(int argc, char **argv)
     test_file_transfers();
     test_hash_and_buffers();
     test_getters();
+    test_message_v2_send();
     test_message_v2_v3();
     test_conference();
     test_group();
