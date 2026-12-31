@@ -236,6 +236,57 @@ long audio_buffer_pcm_1_size = 0;
 uint8_t *audio_buffer_pcm_2 = NULL;
 long audio_buffer_pcm_2_size = 0;
 
+/* limits of the NGC codec functions of toxav (they are not in toxav.h) */
+#define NGC_AUDIO_MAX_SAMPLES_PER_FRAME 5760
+#define NGC_VIDEO_MAX_ENCODED_FRAME_BYTES 36989
+static int ngc_audio_channels_global = 1;
+
+/* The send functions read from buffers that Java has set before. These
+ * check that Java does not ask for more than such a buffer holds. */
+static bool video_buffer_2_holds(jlong bytes)
+{
+    return (video_buffer_2 != NULL) && (bytes > 0) && (bytes <= (jlong)video_buffer_2_size);
+}
+
+static bool video_buffer_2_holds_yuv(jint frame_width_px, jint frame_height_px)
+{
+    if((frame_width_px <= 0) || (frame_height_px <= 0) || (frame_width_px > 0xffff) || (frame_height_px > 0xffff))
+    {
+        return false;
+    }
+
+    return video_buffer_2_holds((((jlong)frame_width_px * frame_height_px) * 3) / 2);
+}
+
+/* The memory of a direct ByteBuffer from Java, or NULL if it is not a
+ * direct buffer or holds less than min_capacity bytes. */
+static uint8_t *jni_direct_buffer(JNIEnv *env, jobject buffer, jlong min_capacity)
+{
+    if((buffer == NULL) || (min_capacity < 0))
+    {
+        return NULL;
+    }
+
+    uint8_t *address = (uint8_t *)(*env)->GetDirectBufferAddress(env, buffer);
+
+    if((address == NULL) || ((*env)->GetDirectBufferCapacity(env, buffer) < min_capacity))
+    {
+        return NULL;
+    }
+
+    return address;
+}
+
+static bool audio_buffer_pcm_1_holds(jlong sample_count, jint channels)
+{
+    if((sample_count <= 0) || (sample_count > 0xffff) || (channels <= 0) || (channels > 2))
+    {
+        return false;
+    }
+
+    return (audio_buffer_pcm_1 != NULL) && ((sample_count * channels * 2) <= (jlong)audio_buffer_pcm_1_size);
+}
+
 uint8_t global_av_call_active = 0;
 
 /* These two are defined further down in this file. They are declared here
@@ -3819,6 +3870,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1video_1buffer2(JNIEnv 
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if((jnienv2 == NULL) || (buffer2 == NULL))
+    {
+        video_buffer_2 = NULL;
+        video_buffer_2_size = 0;
+        return;
+    }
+
     video_buffer_2 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, buffer2);
     dbg(9, "video_buffer_2=(call.a)%p buffer2=%p", video_buffer_2, buffer2);
     jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, buffer2);
@@ -3841,6 +3900,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_set_1JNI_1audio_1buffer(JNIEnv *
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+    if((jnienv2 == NULL) || (audio_buffer == NULL))
+    {
+        audio_buffer_pcm_1 = NULL;
+        audio_buffer_pcm_1_size = 0;
+        return;
+    }
+
     audio_buffer_pcm_1 = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, audio_buffer);
     dbg(9, "audio_buffer_1=(call)%p audio_buffer=%p", audio_buffer_pcm_1, audio_buffer);
     jlong capacity = (*jnienv2)->GetDirectBufferCapacity(jnienv2, audio_buffer);
@@ -3907,6 +3974,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_crgb2yuv(JNIEnv *env, jobject th
     TRACE_LOGGER();
     JNIEnv *jnienv2;
     jnienv2 = jni_getenv();
+
+
+    /* the loops below read w_rgba x h_rgba pixels of 4 bytes and write a
+     * YUV frame of w_yuv x h_yuv (as they are used, both are the same size) */
+    if((jnienv2 == NULL) || (w_rgba <= 0) || (h_rgba <= 0) || (w_rgba > 0x7fff) || (h_rgba > 0x7fff)
+            || (w_yuv < w_rgba) || (h_yuv < h_rgba) || (w_yuv > 0x7fff) || (h_yuv > 0x7fff)
+            || (jni_direct_buffer(jnienv2, rgba_buf, ((jlong)w_rgba * h_rgba) * 4) == NULL)
+            || (jni_direct_buffer(jnienv2, yuv_buf, (((jlong)w_yuv * h_yuv) * 3) / 2) == NULL))
+    {
+        return;
+    }
 
     uint8_t *video_buffer_rgba = (uint8_t *)(*jnienv2)->GetDirectBufferAddress(jnienv2, rgba_buf);
     // jlong capacity_rgba = (*jnienv2)->GetDirectBufferCapacity(jnienv2, rgba_buf);
@@ -4615,6 +4693,7 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
 
     tox_av_ngc_vcoders_global = toxav_ngc_video_init(ngc_video_bitrate, max_quantizer);
     tox_av_ngc_acoders_global = toxav_ngc_audio_init(ngc_audio_bitrate, ngc_audio_sampling_rate, ngc_audio_channel_count);
+    ngc_audio_channels_global = (ngc_audio_channel_count == 2) ? 2 : 1;
 
     // start toxav thread ------------------------------
     toxav_iterate_thread_stop = 0;
@@ -4698,6 +4777,11 @@ void Java_com_zoffcc_applications_trifa_MainActivity_update_1savedata_1file__rea
         jstring passphrase_j)
 {
     if(tox_global == NULL)
+    {
+        return;
+    }
+
+    if(passphrase_j == NULL)
     {
         return;
     }
@@ -5171,6 +5255,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_init_1tox_1callbacks(JNIEnv *env
 
 void Java_com_zoffcc_applications_trifa_MainActivity_tox_1iterate__real(JNIEnv *env, jobject thiz)
 {
+    if(tox_global == NULL)
+    {
+        return;
+    }
+
     tox_iterate(tox_global, NULL);
 
     /* MID_PEERLIST */
@@ -5397,6 +5486,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1self_1get_1friend_1list(JNI
 
 void Java_com_zoffcc_applications_trifa_MainActivity_tox_1kill__real(JNIEnv *env, jobject thiz)
 {
+    if(tox_global == NULL)
+    {
+        /* not started, or killed already: the threads must not be joined twice */
+        return;
+    }
+
     global_toxav_valid = false;
     dbg(9, "tox_kill ... START");
     toxav_iterate_thread_stop = 1;
@@ -5578,8 +5673,13 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1msg_1re
         return (jint)-3;
     }
 
-    uint8_t *msgid_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, msgid_buffer);
-    // long msgid_buffer_capacity = (*env)->GetDirectBufferCapacity(env, msgid_buffer);
+    uint8_t *msgid_buffer_c = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((msgid_buffer_c == NULL) || (tox_global == NULL))
+    {
+        return (jint)-3;
+    }
+
     bool res = tox_util_friend_send_msg_receipt_v2(tox_global,
                (uint32_t)friend_number, msgid_buffer_c, (uint32_t)ts_sec);
 
@@ -5681,12 +5781,24 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1message
         return (jlong)-9991;
     }
 
-    uint8_t *raw_message_back_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_back_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, raw_message_back_buffer);
-    uint8_t *msgid_back_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, msgid_back_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, msgid_back_buffer);
-    uint8_t *raw_msg_len_back_c_2 = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_msg_len_back);
-    capacity = (*env)->GetDirectBufferCapacity(env, raw_msg_len_back);
+    if(message == NULL)
+    {
+        return (jlong)-9991;
+    }
+
+    /* toxcore writes the raw message, its id and its length into these.
+     * The raw message can be as long as the longest MessageV2. */
+    uint8_t *raw_message_back_buffer_c = jni_direct_buffer(env, raw_message_back_buffer,
+                                         TOX_MAX_FILETRANSFER_SIZE_MSGV2);
+    uint8_t *msgid_back_buffer_c = jni_direct_buffer(env, msgid_back_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *raw_msg_len_back_c_2 = jni_direct_buffer(env, raw_msg_len_back, 2);
+    (void)capacity;
+
+    if((raw_message_back_buffer_c == NULL) || (msgid_back_buffer_c == NULL) || (raw_msg_len_back_c_2 == NULL))
+    {
+        return (jlong)-9991;
+    }
+
     uint32_t raw_msg_len_back_c;
     const char *message_str = NULL;
     // TODO: UTF-8
@@ -5804,6 +5916,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev3_1get_1new_1messag
 {
     TRACE_LOGGER();
 
+    if(hash_buffer == NULL)
+    {
+        return -2;
+    }
+
     uint8_t *hash_buffer_c = NULL;
     long capacity_hash = 0;
     hash_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, hash_buffer);
@@ -5846,12 +5963,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev3_1friend_1send_1me
         return (jlong)-99;
     }
 
+    if((hash_buffer == NULL) || (message == NULL))
+    {
+        return -98;
+    }
+
     uint8_t *hash_buffer_c = NULL;
     long capacity_hash = 0;
     hash_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, hash_buffer);
     capacity_hash = (*env)->GetDirectBufferCapacity(env, hash_buffer);
 
-    if(capacity_hash < TOX_MSGV3_MSGID_LENGTH)
+    if((hash_buffer_c == NULL) || (capacity_hash < TOX_MSGV3_MSGID_LENGTH))
     {
         return -98;
     }
@@ -6007,6 +6129,10 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1friend_1send_1message(JNIEn
         return (jlong)-99;
     }
 
+    if(message == NULL)
+    {
+        return (jlong)-99;
+    }
 
 #ifdef JAVA_LINUX
 
@@ -6121,6 +6247,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1friend_1send_1lossless_1pac
     if(tox_global == NULL)
     {
         return (jlong)-9991;
+    }
+
+    if((data == NULL) || (data_length < 0))
+    {
+        return (jlong)-99;
     }
 
     jbyte *data2 = (*env)->GetByteArrayElements(env, data, 0);
@@ -6295,6 +6426,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1self_1set_1name(JNIEnv *env
 {
     TRACE_LOGGER();
     if(tox_global == NULL)
+    {
+        return (jint)-1;
+    }
+
+    if(name == NULL)
     {
         return (jint)-1;
     }
@@ -6610,6 +6746,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1hash(JNIEnv *env, jobject t
     long capacity_hash = 0;
     uint8_t *data_buffer_c = NULL;
     long capacity_data = 0;
+
+    if(hash_buffer == NULL)
+    {
+        return -2;
+    }
+
     hash_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, hash_buffer);
     capacity_hash = (*env)->GetDirectBufferCapacity(env, hash_buffer);
 
@@ -6624,7 +6766,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1hash(JNIEnv *env, jobject t
         capacity_data = (*env)->GetDirectBufferCapacity(env, data_buffer);
     }
 
-    if(capacity_data < data_length)
+    if((data_length < 0) || (capacity_data < data_length))
     {
         return -3;
     }
@@ -7036,19 +7178,30 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1wrap(JNIEnv *env
     }
 
     // dbg(0, "tox_messagev2_wrap:001");
-    uint8_t *message_text_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, message_text_buffer);
+    if((text_length < 0) || (text_length > TOX_MESSAGEV2_MAX_TEXT_LENGTH))
+    {
+        return -4;
+    }
+
+    uint8_t *message_text_buffer_c = jni_direct_buffer(env, message_text_buffer, text_length);
     // dbg(0, "tox_messagev2_wrap:002");
     // long message_text_buffer_capacity = (*env)->GetDirectBufferCapacity(env, message_text_buffer);
     // dbg(0, "tox_messagev2_wrap:00");
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer,
+                                    (jlong)tox_messagev2_size((uint32_t)text_length, (uint32_t)type, (uint32_t)alter_type));
     // dbg(0, "tox_messagev2_wrap:003");
     // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
     // dbg(0, "tox_messagev2_wrap:004");
-    uint8_t *msgid_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, msgid_buffer);
+    uint8_t *msgid_buffer_c = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
     // dbg(0, "tox_messagev2_wrap:005");
     // long msgid_buffer_capacity = (*env)->GetDirectBufferCapacity(env, msgid_buffer);
     // dbg(0, "tox_messagev2_wrap:006");
     // dbg(0, "tox_messagev2_wrap:007");
+    if((message_text_buffer_c == NULL) || (raw_message_buffer_c == NULL) || (msgid_buffer_c == NULL))
+    {
+        return -4;
+    }
+
     bool res = tox_messagev2_wrap((uint32_t)text_length, (uint32_t)type,
                                   (uint32_t)alter_type, message_text_buffer_c, (uint32_t)ts_sec,
                                   (uint16_t)ts_ms, raw_message_buffer_c, msgid_buffer_c);
@@ -7075,8 +7228,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1sync_1messa
     }
 
     jstring result = NULL;
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
-    // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer, TOX_MESSAGEV2_MAX_HEADER_SIZE);
+
+    if(raw_message_buffer_c == NULL)
+    {
+        return (jstring)NULL;
+    }
 
     if(tox_global == NULL)
     {
@@ -7112,8 +7269,12 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1sync_1messa
         return (jlong)-1;
     }
 
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
-    // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer, TOX_MESSAGEV2_MAX_HEADER_SIZE);
+
+    if(raw_message_buffer_c == NULL)
+    {
+        return (jlong)-1;
+    }
 
     if(tox_global == NULL)
     {
@@ -7147,10 +7308,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1id
         return -2;
     }
 
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
-    // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
-    uint8_t *msgid_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, msgid_buffer);
-    // long msgid_buffer_capacity = (*env)->GetDirectBufferCapacity(env, msgid_buffer);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *msgid_buffer_c = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((raw_message_buffer_c == NULL) || (msgid_buffer_c == NULL))
+    {
+        return -3;
+    }
+
     bool res = tox_messagev2_get_message_id(raw_message_buffer_c, msgid_buffer_c);
 
     if(res == true)
@@ -7174,8 +7339,13 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1ts_1sec(JNI
         return -1;
     }
 
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
-    // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer, TOX_PUBLIC_KEY_SIZE + 4 + 2);
+
+    if(raw_message_buffer_c == NULL)
+    {
+        return -1;
+    }
+
     uint32_t res = tox_messagev2_get_ts_sec(raw_message_buffer_c);
     return (jlong)res;
 }
@@ -7191,8 +7361,13 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1ts_1ms(JNIE
         return -1;
     }
 
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
-    // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer, TOX_PUBLIC_KEY_SIZE + 4 + 2);
+
+    if(raw_message_buffer_c == NULL)
+    {
+        return -1;
+    }
+
     uint16_t res = tox_messagev2_get_ts_ms(raw_message_buffer_c);
     return (jlong)res;
 }
@@ -7217,10 +7392,20 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1te
     }
 
     uint32_t text_length = 0;
-    uint8_t *message_text_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, message_text_buffer);
-    // long message_text_buffer_capacity = (*env)->GetDirectBufferCapacity(env, message_text_buffer);
-    uint8_t *raw_message_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, raw_message_buffer);
-    // long raw_message_buffer_capacity = (*env)->GetDirectBufferCapacity(env, raw_message_buffer);
+    /* the text is a part of the raw message, so it is never longer than that */
+    if((raw_message_len < 1) || (raw_message_len > TOX_MAX_FILETRANSFER_SIZE_MSGV2))
+    {
+        return -3;
+    }
+
+    uint8_t *message_text_buffer_c = jni_direct_buffer(env, message_text_buffer, raw_message_len);
+    uint8_t *raw_message_buffer_c = jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+
+    if((message_text_buffer_c == NULL) || (raw_message_buffer_c == NULL))
+    {
+        return -3;
+    }
+
     bool res = tox_messagev2_get_message_text(raw_message_buffer_c, (uint32_t)raw_message_len,
                (bool)is_alter_msg,
                (uint32_t)alter_type, message_text_buffer_c,
@@ -7274,8 +7459,13 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1join_1av_1groupchat(JNIEn
         return (jlong)-21;
     }
 
-    cookie_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, cookie_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, cookie_buffer);
+    cookie_buffer_c = jni_direct_buffer(env, cookie_buffer, cookie_length);
+    (void)capacity;
+
+    if(cookie_buffer_c == NULL)
+    {
+        return (jlong)-21;
+    }
 
     int32_t res = toxav_join_av_groupchat(tox_global, (uint32_t)friend_number, cookie_buffer_c, (size_t)cookie_length,
                                         group_audio_callback_func, (void *)NULL);
@@ -7799,6 +7989,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1group_1send_1audio(JNIEnv
         return (jint)-2;
     }
 
+    if(!audio_buffer_pcm_1_holds(sample_count, channels))
+    {
+        return (jint)-98;
+    }
+
     if(audio_buffer_pcm_1)
     {
         int16_t *pcm = (int16_t *)audio_buffer_pcm_1;
@@ -7879,8 +8074,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1conference_1join(JNIEnv *en
         return -21;
     }
 
-    cookie_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, cookie_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, cookie_buffer);
+    cookie_buffer_c = jni_direct_buffer(env, cookie_buffer, cookie_length);
+    (void)capacity;
+
+    if((cookie_buffer_c == NULL) || (tox_global == NULL))
+    {
+        return -21;
+    }
+
     // dbg(0, "tox_conference_join:cookie length=%d", (int)capacity);
     // dbg(0, "tox_conference_join:cookie start byte=%d", (int)cookie_buffer_c[0]);
     // dbg(0, "tox_conference_join:cookie end byte=%d", (int)cookie_buffer_c[cookie_length - 1]);
@@ -8649,8 +8850,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1conference_1get_1id(JNIEnv 
         return -21;
     }
 
-    cookie_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, cookie_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, cookie_buffer);
+    cookie_buffer_c = jni_direct_buffer(env, cookie_buffer, TOX_CONFERENCE_ID_SIZE);
+    (void)capacity;
+
+    if(cookie_buffer_c == NULL)
+    {
+        return -21;
+    }
+
     bool res = tox_conference_get_id(tox_global, (uint32_t)conference_number, (uint8_t *)cookie_buffer_c);
 
     if(res == true)
@@ -9673,8 +9880,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1get_1chat_1id(JNIEnv
         return (jint)-21;
     }
 
-    chat_id_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, chat_id_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, chat_id_buffer);
+    chat_id_buffer_c = jni_direct_buffer(env, chat_id_buffer, TOX_GROUP_CHAT_ID_SIZE);
+    (void)capacity;
+
+    if(chat_id_buffer_c == NULL)
+    {
+        return (jint)-21;
+    }
+
     bool res = tox_group_get_chat_id(tox_global, (uint32_t)group_number, (uint8_t *)chat_id_buffer_c, NULL);
 
     if(res == true)
@@ -9709,8 +9922,14 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1group_1by_1chat_1id(JNIEnv 
         return (jlong)-21;
     }
 
-    chat_id_buffer_c = (uint8_t *)(*env)->GetDirectBufferAddress(env, chat_id_buffer);
-    capacity = (*env)->GetDirectBufferCapacity(env, chat_id_buffer);
+    chat_id_buffer_c = jni_direct_buffer(env, chat_id_buffer, TOX_GROUP_CHAT_ID_SIZE);
+    (void)capacity;
+
+    if(chat_id_buffer_c == NULL)
+    {
+        return (jlong)-21;
+    }
+
     long res = tox_group_by_chat_id(tox_global, (uint8_t *)chat_id_buffer_c, NULL);
 
     if(res == (long)(UINT32_MAX))
@@ -9970,6 +10189,18 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1decode(JNIEnv
         return (jint)-21;
     }
 
+    /* the decoded frame is written into y, u and v: they must hold a
+     * frame of width x height, and the input must be as long as Java says */
+    if ((width <= 0) || (height <= 0) || (width > 0xffff) || (height > 0xffff)
+            || (encoded_frame_size_bytes <= 0)
+            || ((*env)->GetArrayLength(env, encoded_frame_bytes) < encoded_frame_size_bytes)
+            || ((jlong)(*env)->GetArrayLength(env, y) < ((jlong)width * height))
+            || ((jlong)(*env)->GetArrayLength(env, u) < ((jlong)(width / 2) * (height / 2)))
+            || ((jlong)(*env)->GetArrayLength(env, v) < ((jlong)(width / 2) * (height / 2))))
+    {
+        return (jint)-21;
+    }
+
     jbyte *y_c = (*env)->GetByteArrayElements(env, y, 0);
     jbyte *u_c = (*env)->GetByteArrayElements(env, u, 0);
     jbyte *v_c = (*env)->GetByteArrayElements(env, v, 0);
@@ -9985,9 +10216,9 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1decode(JNIEnv
                                       &y_stride, &u_stride, &v_stride,
                                       flush_decoder);
 
-    (*env)->ReleaseByteArrayElements(env, y, y_c, JNI_COMMIT); /* DO copy back contents */
-    (*env)->ReleaseByteArrayElements(env, u, u_c, JNI_COMMIT); /* DO copy back contents */
-    (*env)->ReleaseByteArrayElements(env, v, v_c, JNI_COMMIT); /* DO copy back contents */
+    (*env)->ReleaseByteArrayElements(env, y, y_c, 0); /* copy back the contents and free the copy */
+    (*env)->ReleaseByteArrayElements(env, u, u_c, 0); /* copy back the contents and free the copy */
+    (*env)->ReleaseByteArrayElements(env, v, v_c, 0); /* copy back the contents and free the copy */
     (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_ABORT); /* abort to not copy back contents */
 
     if(res == true)
@@ -10034,6 +10265,17 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1encode(JNIEnv
         return (jint)-21;
     }
 
+    /* y, u and v must hold a frame of width x height, and the result
+     * array the largest frame that toxav_ngc_video_encode() gives back */
+    if ((width <= 0) || (height <= 0) || (width > 0xffff) || (height > 0xffff)
+            || ((jlong)(*env)->GetArrayLength(env, y) < ((jlong)width * height))
+            || ((jlong)(*env)->GetArrayLength(env, u) < ((jlong)(width / 2) * (height / 2)))
+            || ((jlong)(*env)->GetArrayLength(env, v) < ((jlong)(width / 2) * (height / 2)))
+            || ((*env)->GetArrayLength(env, encoded_frame_bytes) < NGC_VIDEO_MAX_ENCODED_FRAME_BYTES))
+    {
+        return (jint)-21;
+    }
+
     jbyte *y_c = (*env)->GetByteArrayElements(env, y, 0);
     jbyte *u_c = (*env)->GetByteArrayElements(env, u, 0);
     jbyte *v_c = (*env)->GetByteArrayElements(env, v, 0);
@@ -10049,7 +10291,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1video_1encode(JNIEnv
     (*env)->ReleaseByteArrayElements(env, y, y_c, JNI_ABORT); /* abort to not copy back contents */
     (*env)->ReleaseByteArrayElements(env, u, u_c, JNI_ABORT); /* abort to not copy back contents */
     (*env)->ReleaseByteArrayElements(env, v, v_c, JNI_ABORT); /* abort to not copy back contents */
-    (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_COMMIT); /* DO copy back contents */
+    (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, 0); /* copy back the contents and free the copy */
 
     if(res == true)
     {
@@ -10092,16 +10334,32 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1audio_1encode(JNIEnv
         return (jint)-21;
     }
 
-    jbyte *pcm_c = (*env)->GetByteArrayElements(env, pcm, 0);
-    jbyte *enc_c = (*env)->GetByteArrayElements(env, encoded_frame_bytes, 0);
+    if ((sample_count_per_frame <= 0) || (sample_count_per_frame > NGC_AUDIO_MAX_SAMPLES_PER_FRAME)
+            || ((jlong)(*env)->GetArrayLength(env, pcm) < ((jlong)sample_count_per_frame * 2 * ngc_audio_channels_global)))
+    {
+        return (jint)-21;
+    }
 
+    jbyte *pcm_c = (*env)->GetByteArrayElements(env, pcm, 0);
+
+    /* toxav_ngc_audio_encode() can write up to a full custom packet. The
+     * array from Java can be smaller, so encode into our own buffer. */
+    uint8_t enc_c[TOX_MAX_CUSTOM_PACKET_SIZE];
     uint32_t encoded_frame_size_bytes = 0;
     bool res = toxav_ngc_audio_encode(tox_av_ngc_acoders_global,
                                       (const int16_t *)pcm_c,
                                       (const int32_t)sample_count_per_frame,
                                       (uint8_t *)enc_c, &encoded_frame_size_bytes);
     (*env)->ReleaseByteArrayElements(env, pcm, pcm_c, JNI_ABORT); /* abort to not copy back contents */
-    (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_COMMIT); /* DO copy back contents */
+
+    if((res == true) && ((jlong)encoded_frame_size_bytes <= (jlong)(*env)->GetArrayLength(env, encoded_frame_bytes)))
+    {
+        (*env)->SetByteArrayRegion(env, encoded_frame_bytes, 0, (jsize)encoded_frame_size_bytes, (const jbyte *)enc_c);
+    }
+    else
+    {
+        res = false;
+    }
 
     if(res == true)
     {
@@ -10145,6 +10403,15 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1audio_1decode(JNIEnv
         return (jint)-21;
     }
 
+    /* toxav_ngc_audio_decode() can write the longest opus frame (120 ms) */
+    if ((encoded_frame_size_bytes <= 0)
+            || ((*env)->GetArrayLength(env, encoded_frame_bytes) < encoded_frame_size_bytes)
+            || ((jlong)(*env)->GetArrayLength(env, pcm_decoded) <
+                ((jlong)NGC_AUDIO_MAX_SAMPLES_PER_FRAME * 2 * ngc_audio_channels_global)))
+    {
+        return (jint)-21;
+    }
+
     jbyte *pcm_decoded_c = (*env)->GetByteArrayElements(env, pcm_decoded, 0);
     jbyte *enc_c = (*env)->GetByteArrayElements(env, encoded_frame_bytes, 0);
 
@@ -10152,7 +10419,7 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1ngc_1audio_1decode(JNIEnv
                                                 (const uint8_t *)enc_c, encoded_frame_size_bytes,
                                                 (int16_t *)pcm_decoded_c);
 
-    (*env)->ReleaseByteArrayElements(env, pcm_decoded, pcm_decoded_c, JNI_COMMIT); /* DO copy back contents */
+    (*env)->ReleaseByteArrayElements(env, pcm_decoded, pcm_decoded_c, 0); /* copy back the contents and free the copy */
     (*env)->ReleaseByteArrayElements(env, encoded_frame_bytes, enc_c, JNI_ABORT); /* abort to not copy back contents */
 
     if(samples_decoded > 0)
@@ -12095,6 +12362,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1uv_1r
         return (jint)-99;
     }
 
+    if(!video_buffer_2_holds_yuv(frame_width_px, frame_height_px))
+    {
+        return (jint)-98;
+    }
+
     TOXAV_ERR_SEND_FRAME error;
     video_buffer_2_y_size = (int)(frame_width_px * frame_height_px);
     video_buffer_2_u_size = (int)(video_buffer_2_y_size / 4);
@@ -12158,6 +12430,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame(JNIEnv
         return (jint)-99;
     }
 
+    if(!video_buffer_2_holds_yuv(frame_width_px, frame_height_px))
+    {
+        return (jint)-98;
+    }
+
     TOXAV_ERR_SEND_FRAME error;
     video_buffer_2_y_size = (int)(frame_width_px * frame_height_px);
     video_buffer_2_u_size = (int)(video_buffer_2_y_size / 4);
@@ -12201,6 +12478,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1age(J
     if(tox_av_global == NULL)
     {
         return (jint)-99;
+    }
+
+    if(!video_buffer_2_holds_yuv(frame_width_px, frame_height_px))
+    {
+        return (jint)-98;
     }
 
     TOXAV_ERR_SEND_FRAME error;
@@ -12247,6 +12529,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1h264_
         return (jint)-99;
     }
 
+    if(!video_buffer_2_holds(data_len))
+    {
+        return (jint)-98;
+    }
+
     TOXAV_ERR_SEND_FRAME error;
     bool res = toxav_video_send_frame_h264_age(tox_av_global, (uint32_t)friend_number, (uint16_t)frame_width_px,
                                            (uint16_t)frame_height_px,
@@ -12284,6 +12571,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1video_1send_1frame_1h264(
     if(tox_av_global == NULL)
     {
         return (jint)-99;
+    }
+
+    if(!video_buffer_2_holds(data_len))
+    {
+        return (jint)-98;
     }
 
     TOXAV_ERR_SEND_FRAME error;
@@ -12346,6 +12638,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_toxav_1audio_1send_1frame(JNIEnv
     if(global_toxav_valid != true)
     {
         return (jint)TOXAV_ERR_SEND_FRAME_FRIEND_NOT_IN_CALL;
+    }
+
+    if(!audio_buffer_pcm_1_holds(sample_count, channels))
+    {
+        return (jint)-98;
     }
 
     if(audio_buffer_pcm_1)
