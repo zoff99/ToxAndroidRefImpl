@@ -5171,6 +5171,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_init_1tox_1callbacks(JNIEnv *env
 
 void Java_com_zoffcc_applications_trifa_MainActivity_tox_1iterate__real(JNIEnv *env, jobject thiz)
 {
+    if(tox_global == NULL)
+    {
+        return;
+    }
+
     tox_iterate(tox_global, NULL);
 
     /* MID_PEERLIST */
