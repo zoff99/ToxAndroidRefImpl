@@ -4702,6 +4702,11 @@ void Java_com_zoffcc_applications_trifa_MainActivity_update_1savedata_1file__rea
         return;
     }
 
+    if(passphrase_j == NULL)
+    {
+        return;
+    }
+
     const char *s = (*env)->GetStringUTFChars(env, passphrase_j, NULL);
     char *passphrase = strdup(s);
     (*env)->ReleaseStringUTFChars(env, passphrase_j, s);
@@ -6018,6 +6023,10 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1friend_1send_1message(JNIEn
         return (jlong)-99;
     }
 
+    if(message == NULL)
+    {
+        return (jlong)-99;
+    }
 
 #ifdef JAVA_LINUX
 
@@ -6306,6 +6315,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1self_1set_1name(JNIEnv *env
 {
     TRACE_LOGGER();
     if(tox_global == NULL)
+    {
+        return (jint)-1;
+    }
+
+    if(name == NULL)
     {
         return (jint)-1;
     }
