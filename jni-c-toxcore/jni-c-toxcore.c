@@ -6143,6 +6143,11 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1friend_1send_1lossless_1pac
         return (jlong)-9991;
     }
 
+    if((data == NULL) || (data_length < 0))
+    {
+        return (jlong)-99;
+    }
+
     jbyte *data2 = (*env)->GetByteArrayElements(env, data, 0);
 
     // CRITICAL SECURITY FIX: Validate that data_length does not exceed the actual Java array length.
