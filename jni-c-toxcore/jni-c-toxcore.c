@@ -7425,8 +7425,112 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1te
 }
 
 
-// bool tox_messagev2_get_message_alter_id(uint8_t *raw_message, uint8_t *alter_id);
-// uint8_t tox_messagev2_get_alter_type(uint8_t *raw_message);
+/*
+ * MessageV2 corrections: a new text for a message that was sent before.
+ *
+ * HINT: texts are given as UTF-8 bytes in a ByteBuffer and not as a String.
+ *       So this is the same code for Android and for the desktop.
+ */
+
+/*
+ * Gives the bytes of a raw correction, or NULL if the buffer from Java is too
+ * small or if this can not be a correction with at least 1 byte of text.
+ */
+static uint8_t *jni_raw_correction(JNIEnv *env, jobject raw_message_buffer, jlong raw_message_len)
+{
+    const jlong shortest = (jlong)tox_messagev2_size(1, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                           TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+    const jlong longest = (jlong)tox_messagev2_size(TOX_MESSAGEV2_MAX_TEXT_LENGTH, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                          TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+
+    if((raw_message_len < shortest) || (raw_message_len > longest))
+    {
+        return NULL;
+    }
+
+    return jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+}
+
+/*
+ * Makes the raw message for a correction.
+ *
+ * alter_id_buffer:    the id (hash) of the message to correct
+ * raw_message_buffer: the raw message is written here. It needs space for
+ *                     tox_messagev2_size(text_length, TOX_FILE_KIND_MESSAGEV2_ALTER, 1) bytes
+ * msgid_buffer:       the id (hash) of the correction itself is written here
+ *
+ * returns the length of the raw message in bytes, or a negative number on any error
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1correct_1wrap(JNIEnv *env, jobject thiz,
+        jobject message_text_buffer, jlong text_length,
+        jobject alter_id_buffer, jlong ts_sec, jlong ts_ms,
+        jobject raw_message_buffer, jobject msgid_buffer)
+{
+    TRACE_LOGGER();
+
+    if((text_length < 1) || (text_length > TOX_MESSAGEV2_MAX_TEXT_LENGTH))
+    {
+        return (jlong)-1;
+    }
+
+    if((ts_sec < 0) || (ts_sec > UINT32_MAX) || (ts_ms < 0) || (ts_ms > UINT16_MAX))
+    {
+        return (jlong)-2;
+    }
+
+    const jlong raw_message_len = (jlong)tox_messagev2_size((uint32_t)text_length, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                                  TOX_MESSAGEV2_ALTER_TYPE_CORRECT);
+    const uint8_t *message_text = jni_direct_buffer(env, message_text_buffer, text_length);
+    const uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *raw_message = jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+    uint8_t *msgid = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((message_text == NULL) || (alter_id == NULL) || (raw_message == NULL) || (msgid == NULL))
+    {
+        return (jlong)-3;
+    }
+
+    if(!tox_messagev2_correct_wrap((uint32_t)text_length, message_text, alter_id, (uint32_t)ts_sec, (uint16_t)ts_ms,
+                                   raw_message, msgid))
+    {
+        return (jlong)-4;
+    }
+
+    return raw_message_len;
+}
+
+/*
+ * Gives the id (hash) of the message that this correction is for.
+ *
+ * returns 0 if OK, or a negative number if this is not a good correction
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1message_1alter_1id(JNIEnv *env, jobject thiz,
+        jobject raw_message_buffer, jlong raw_message_len, jobject alter_id_buffer)
+{
+    TRACE_LOGGER();
+    const uint8_t *raw_message = jni_raw_correction(env, raw_message_buffer, raw_message_len);
+    uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((raw_message == NULL) || (alter_id == NULL))
+    {
+        return (jint)-1;
+    }
+
+    /* the other type is "delete", and that is not supported */
+    if(tox_messagev2_get_alter_type(raw_message) != TOX_MESSAGEV2_ALTER_TYPE_CORRECT)
+    {
+        return (jint)-2;
+    }
+
+    if(!tox_messagev2_get_message_alter_id(raw_message, alter_id))
+    {
+        return (jint)-3;
+    }
+
+    return (jint)0;
+}
 
 
 #endif
