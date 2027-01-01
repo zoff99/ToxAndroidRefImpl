@@ -73,7 +73,9 @@ static jobject fj_this_object = NULL;
 
 static __thread bool fj_thread_attached = false;
 static __thread bool fj_exception_pending = false;
-static const char *fj_hidden_method = NULL;
+#define FJ_MAX_HIDDEN_METHODS 8
+static const char *fj_hidden_methods[FJ_MAX_HIDDEN_METHODS];
+static int fj_hidden_count = 0;
 
 static const struct JNINativeInterface_ fj_functions;
 static const struct JNIInvokeInterface_ fj_invoke;
@@ -118,7 +120,25 @@ void fj_set_verbose(bool verbose)
 
 void fj_hide_method(const char *method)
 {
-    fj_hidden_method = method;
+    if (method == NULL) {
+        fj_hidden_count = 0;
+    } else if (fj_hidden_count < FJ_MAX_HIDDEN_METHODS) {
+        fj_hidden_methods[fj_hidden_count] = method;
+        ++fj_hidden_count;
+    } else {
+        fj_violation("fj_hide_method: too many hidden methods");
+    }
+}
+
+static bool fj_is_hidden(const char *method)
+{
+    for (int i = 0; i < fj_hidden_count; ++i) {
+        if (strcmp(method, fj_hidden_methods[i]) == 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void fj_throw(void)
@@ -316,7 +336,7 @@ static jmethodID fj_get_method(JNIEnv *env, const char *func, jclass clazz, cons
         fj_violation("%s: called with a pending exception", func);
     }
 
-    if (fj_hidden_method != NULL && strcmp(name, fj_hidden_method) == 0) {
+    if (fj_is_hidden(name)) {
         /* a real JVM throws NoSuchMethodError */
         fj_exception_pending = true;
         return NULL;

@@ -1203,6 +1203,232 @@ static void test_corrections_without_tox(void)
     test_end();
 }
 
+/* ---- reactions: an emoji for a MessageV2 ---- */
+
+#define REACTION_CALLBACK "android_tox_callback_friend_reaction_v2_cb_method"
+/* id, seconds, milliseconds, type, id of the message, action: they are in front of the emoji */
+#define RAW_REACTION_HEADER_SIZE (32 + 4 + 2 + 1 + 32 + 1)
+#define ALTER_TYPE_POSITION (32 + 4 + 2)
+#define ACTION_POSITION (RAW_REACTION_HEADER_SIZE - 1)
+#define THUMBS_UP "\xf0\x9f\x91\x8d"
+
+static int want_reaction_calls = 0;
+
+static bool cond_reaction_calls(void)
+{
+    return fj_call_count(REACTION_CALLBACK) == want_reaction_calls;
+}
+
+/* Makes a reaction like the app, sends it to the friend (also like to a relay),
+ * and then gets the same reaction from the friend. */
+static void reaction_there_and_back(int action, const char *emoji, size_t emoji_len)
+{
+    uint8_t alter_id[TOX_PUBLIC_KEY_SIZE];
+    fill_pattern(alter_id, sizeof(alter_id), 5);
+
+    /* HINT: all buffers have exactly the needed size, so that every byte too much is found */
+    const jlong raw_len = J(tox_1messagev2_1size)(env, thiz, (jlong)(1 + emoji_len), TOX_FILE_KIND_MESSAGEV2_ALTER,
+                          TOX_MESSAGEV2_ALTER_TYPE_REACTION);
+    CHECK(raw_len == (jlong)(RAW_REACTION_HEADER_SIZE + emoji_len));
+    jobject raw = fj_new_direct_buffer((size_t)raw_len);
+    jobject msgid = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    jobject emoji_buffer = (emoji_len == 0) ? NULL : new_buffer_with(emoji, emoji_len);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, action, emoji_buffer, (jlong)emoji_len,
+                                            new_buffer_with(alter_id, sizeof(alter_id)), 1700000001, 789, raw,
+                                            msgid) == raw_len);
+    CHECK(memcmp(fj_bytes(raw), fj_bytes(msgid), TOX_PUBLIC_KEY_SIZE) == 0);
+
+    /* read it again */
+    jobject id_back = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    jobject emoji_back = fj_new_direct_buffer(TOX_MESSAGEV2_MAX_REACTION_LENGTH);
+    CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, raw, raw_len, id_back, emoji_back) == (jint)emoji_len);
+    CHECK(memcmp(fj_bytes(id_back), alter_id, sizeof(alter_id)) == 0);
+    CHECK(emoji_len == 0 || memcmp(fj_bytes(emoji_back), emoji, emoji_len) == 0);
+    CHECK(J(tox_1messagev2_1get_1ts_1sec)(env, thiz, raw) == 1700000001);
+    CHECK(J(tox_1messagev2_1get_1ts_1ms)(env, thiz, raw) == 789);
+
+    /* a reaction is not a correction */
+    CHECK(J(tox_1messagev2_1get_1message_1alter_1id)(env, thiz, raw, raw_len, id_back) < 0);
+
+    /* app -> friend */
+    for (int is_relay = 0; is_relay < 2; ++is_relay) {
+        remote_file_done = false;
+        want_raw_message = fj_bytes(raw);
+        want_raw_message_len = (size_t)raw_len;
+        CHECK(J(tox_1util_1friend_1send_1reaction_1v2)(env, thiz, 0, is_relay, raw, raw_len) == 0);
+        CHECK(pump_until(cond_remote_raw_message, 30000));
+        CHECK(remote_file_kind == TOX_FILE_KIND_MESSAGEV2_ALTER);
+    }
+
+    /* friend -> app */
+    want_reaction_calls = fj_call_count(REACTION_CALLBACK) + 1;
+    remote_send_correction(fj_bytes(raw), (size_t)raw_len);
+    CHECK(pump_until(cond_reaction_calls, 30000));
+    const fj_call *call = fj_last_call(REACTION_CALLBACK);
+    CHECK(call != NULL);
+
+    if (call != NULL) {
+        CHECK(call->args[0].i == 0);
+        CHECK(call->args[1].len == (size_t)raw_len && memcmp(call->args[1].bytes, fj_bytes(raw), (size_t)raw_len) == 0);
+        CHECK(call->args[2].i == raw_len);
+    }
+}
+
+static void test_reaction_wrong_arguments(void)
+{
+    const jlong raw_len = RAW_REACTION_HEADER_SIZE + 4;
+    const jlong emoji_max = TOX_MESSAGEV2_MAX_REACTION_LENGTH;
+    jobject raw = fj_new_direct_buffer((size_t)raw_len);
+    jobject emoji = new_buffer_with(THUMBS_UP, 4);
+    jobject id = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    jobject msgid = fj_new_direct_buffer(TOX_PUBLIC_KEY_SIZE);
+    jobject emoji_back = fj_new_direct_buffer((size_t)emoji_max);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, 1, raw, msgid) == raw_len);
+
+    /* each buffer once too small, not direct, and null */
+    for (int kind = 1; kind < BUFFER_KINDS; ++kind) {
+        CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, buffer_kind(kind, (size_t)raw_len), raw_len, id, emoji_back) < 0);
+        CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, raw, raw_len, buffer_kind(kind, TOX_PUBLIC_KEY_SIZE),
+                                               emoji_back) < 0);
+        CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, raw, raw_len, id, buffer_kind(kind, (size_t)emoji_max)) < 0);
+        CHECK(J(tox_1util_1friend_1send_1reaction_1v2)(env, thiz, 0, 0, buffer_kind(kind, (size_t)raw_len), raw_len) < 0);
+        CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, buffer_kind(kind, 4), 4, id, 1, 1, raw, msgid) < 0);
+        CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, buffer_kind(kind, TOX_PUBLIC_KEY_SIZE), 1, 1, raw,
+                                                msgid) < 0);
+        CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, 1, buffer_kind(kind, (size_t)raw_len),
+                                                msgid) < 0);
+        CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, 1, raw,
+                                                buffer_kind(kind, TOX_PUBLIC_KEY_SIZE)) < 0);
+    }
+
+    /* only 1 byte is missing */
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, fj_new_direct_buffer(3), 4, id, 1, 1, raw, msgid) < 0);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, 1, fj_new_direct_buffer((size_t)raw_len - 1),
+                                            msgid) < 0);
+    CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, raw, raw_len, id, fj_new_direct_buffer((size_t)emoji_max - 1)) < 0);
+
+    /* actions that can not be, and an emoji where it must not be */
+    const jint bad_actions[] = {0, 2, 3, -1, 257, INT32_MAX, INT32_MIN};
+
+    for (size_t i = 0; i < sizeof(bad_actions) / sizeof(bad_actions[0]); ++i) {
+        CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, bad_actions[i], emoji, 4, id, 1, 1, raw, msgid) < 0);
+    }
+
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 0, id, 1, 1, raw, msgid) < 0);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, NULL, 0, id, 1, 1, raw, msgid) < 0);
+
+    /* lengths and times that can not be */
+    jobject large = fj_new_direct_buffer(10000);
+    const jlong bad_lengths[] = {-1, 65, INT32_MAX, INT64_MAX, INT64_MIN, 0x100000001LL};
+
+    for (size_t i = 0; i < sizeof(bad_lengths) / sizeof(bad_lengths[0]); ++i) {
+        CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, large, bad_lengths[i], id, 1, 1, large, msgid) < 0);
+        CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, large, bad_lengths[i], id, emoji_back) < 0);
+        CHECK(J(tox_1util_1friend_1send_1reaction_1v2)(env, thiz, 0, 0, large, bad_lengths[i]) < 0);
+    }
+
+    CHECK(J(tox_1messagev2_1get_1reaction)(env, thiz, large, RAW_REACTION_HEADER_SIZE + emoji_max + 1, id, emoji_back) < 0);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, -1, 1, raw, msgid) < 0);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 0x100000000LL, 1, raw, msgid) < 0);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, -1, raw, msgid) < 0);
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, 65536, raw, msgid) < 0);
+
+    /* friends that do not exist. 0x100000000 must not be friend 0 */
+    CHECK(J(tox_1messagev2_1reaction_1wrap)(env, thiz, 1, emoji, 4, id, 1, 1, raw, msgid) == raw_len);
+    const jlong bad_friends[] = {-1, 4242, UINT32_MAX, 0x100000000LL, INT64_MIN, INT64_MAX};
+
+    for (size_t i = 0; i < sizeof(bad_friends) / sizeof(bad_friends[0]); ++i) {
+        CHECK(J(tox_1util_1friend_1can_1reaction_1v2)(env, thiz, bad_friends[i]) == 0);
+        CHECK(J(tox_1util_1friend_1send_1reaction_1v2)(env, thiz, bad_friends[i], 0, raw, raw_len) < 0);
+        CHECK(J(tox_1util_1friend_1send_1reaction_1v2)(env, thiz, bad_friends[i], 1, raw, raw_len) < 0);
+    }
+}
+
+/* an emoji is only bytes for the glue code: all bytes must arrive without a change, also
+ * broken text, and a 0 at the start, in the middle and at the end */
+static void test_reaction_bytes_are_not_changed(void)
+{
+    char all_bytes[256];
+
+    for (int i = 0; i < 256; ++i) {
+        all_bytes[i] = (char)i;
+    }
+
+    /* all 256 possible values, in 4 reactions */
+    for (int i = 0; i < 256; i += TOX_MESSAGEV2_MAX_REACTION_LENGTH) {
+        reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, all_bytes + i, TOX_MESSAGEV2_MAX_REACTION_LENGTH);
+    }
+
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, "\0", 1);
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, "\xf0\x9f\0\x91\0", 5);
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, "\xff\xfe", 2);
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, " ", 1);
+}
+
+/* the friend sends broken reactions, and the Java code of the app throws an exception */
+static void test_reaction_from_a_bad_friend(void)
+{
+    static uint8_t raw[200];
+    const int calls_before = fj_call_count(REACTION_CALLBACK);
+    const int correction_calls_before = fj_call_count(CORRECTION_CALLBACK);
+
+    /* without action, unknown action, set without emoji, remove with emoji, too long, unknown alter type */
+    memset(raw, 1, sizeof(raw));
+    raw[ALTER_TYPE_POSITION] = TOX_MESSAGEV2_ALTER_TYPE_REACTION;
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE - 1);
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE);
+    remote_send_correction(raw, sizeof(raw));
+    raw[ACTION_POSITION] = 2;
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE + 4);
+    raw[ACTION_POSITION] = 7;
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE + 4);
+    raw[ALTER_TYPE_POSITION] = 3;
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE + 4);
+    pump(500);
+    CHECK(fj_call_count(REACTION_CALLBACK) == calls_before);
+    CHECK(fj_call_count(CORRECTION_CALLBACK) == correction_calls_before);
+
+    /* this is a good reaction for the glue code. Java must look at the bytes of the emoji */
+    memset(raw, 0xff, sizeof(raw));
+    raw[ALTER_TYPE_POSITION] = TOX_MESSAGEV2_ALTER_TYPE_REACTION;
+    raw[ACTION_POSITION] = 1;
+    want_reaction_calls = calls_before + 1;
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE + 4);
+    CHECK(pump_until(cond_reaction_calls, 30000));
+
+    fj_set_hook(REACTION_CALLBACK, hook_throw);
+    want_reaction_calls = calls_before + 2;
+    remote_send_correction(raw, RAW_REACTION_HEADER_SIZE + 4);
+    CHECK(pump_until(cond_reaction_calls, 30000));
+    CHECK(!fj_exception_is_pending());
+    fj_set_hook(REACTION_CALLBACK, NULL);
+}
+
+static void test_message_v2_reactions(void)
+{
+    test_start("MessageV2 reactions");
+    char longest[TOX_MESSAGEV2_MAX_REACTION_LENGTH];
+    memset(longest, 'x', sizeof(longest));
+    CHECK(J(tox_1util_1friend_1can_1reaction_1v2)(env, thiz, 0) == 1);
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, THUMBS_UP, 4);
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_SET, longest, sizeof(longest));
+    reaction_there_and_back(TOX_MESSAGEV2_REACTION_ACTION_REMOVE, NULL, 0);
+    test_reaction_bytes_are_not_changed();
+    test_reaction_wrong_arguments();
+    test_reaction_from_a_bad_friend();
+    test_end();
+}
+
+/* tox does not run: the functions must do nothing */
+static void test_reactions_without_tox(void)
+{
+    test_start("MessageV2 reactions without tox");
+    jobject raw = fj_new_direct_buffer(100);
+    CHECK(J(tox_1util_1friend_1can_1reaction_1v2)(env, thiz, 0) == 0);
+    CHECK(J(tox_1util_1friend_1send_1reaction_1v2)(env, thiz, 0, 0, raw, 100) < 0);
+    test_end();
+}
+
 static int want_remote_v3 = 0;
 
 static void test_message_v2_v3(void)
@@ -1545,8 +1771,9 @@ static void test_passphrase_and_restart(void)
     CHECK(J(tox_1savedata_1check_1passphrase)(env, thiz, dir, fj_new_string("the new passphrase")) == 0);
 
     /* the app starts tox again: the profile with our friend is loaded.
-     * this time it is an older app, that knows nothing about corrections */
+     * this time it is an older app, that knows nothing about corrections and reactions */
     fj_hide_method(CORRECTION_CALLBACK);
+    fj_hide_method(REACTION_CALLBACK);
     J(init)(env, thiz, dir, 1, 0, 0, fj_new_string("127.0.0.1"), 9050, fj_new_string("the new passphrase"), 0, 0, 500, 40,
             8000, 48000, 1);
     J(init_1tox_1callbacks)(env, thiz);
@@ -1567,8 +1794,14 @@ static void test_passphrase_and_restart(void)
     memset(correction, TOX_MESSAGEV2_ALTER_TYPE_CORRECT, sizeof(correction));
     const int correction_calls = fj_call_count(CORRECTION_CALLBACK);
     remote_send_correction(correction, sizeof(correction));
+    static uint8_t reaction[RAW_REACTION_HEADER_SIZE + 4];
+    memset(reaction, 1, sizeof(reaction));
+    reaction[ALTER_TYPE_POSITION] = TOX_MESSAGEV2_ALTER_TYPE_REACTION;
+    const int reaction_calls = fj_call_count(REACTION_CALLBACK);
+    remote_send_correction(reaction, sizeof(reaction));
     pump(500);
     CHECK(fj_call_count(CORRECTION_CALLBACK) == correction_calls);
+    CHECK(fj_call_count(REACTION_CALLBACK) == reaction_calls);
     fj_hide_method(NULL);
     CHECK(J(tox_1friend_1delete)(env, thiz, 0) >= 0);
     J(tox_1friend_1delete)(env, thiz, 0);
@@ -1595,6 +1828,7 @@ int main(int argc, char **argv)
     remote_start();
 
     test_corrections_without_tox();
+    test_reactions_without_tox();
     test_load_and_init();
     test_name_and_status();
     test_go_online_and_add_friend();
@@ -1605,6 +1839,7 @@ int main(int argc, char **argv)
     test_getters();
     test_message_v2_send();
     test_message_v2_corrections();
+    test_message_v2_reactions();
     test_message_v2_v3();
     test_conference();
     test_group();
@@ -1612,6 +1847,7 @@ int main(int argc, char **argv)
     test_av_call();
     test_save_and_kill();
     test_corrections_without_tox();
+    test_reactions_without_tox();
     test_passphrase_and_restart();
 
     toxav_kill(remote_av);
