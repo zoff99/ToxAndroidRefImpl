@@ -7723,6 +7723,127 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1correct
 }
 
 
+/*
+ * MessageV2 reactions: an emoji for a message of a friend, or for an own message.
+ *
+ * HINT: here an emoji is only a number of bytes. What these bytes mean is the job of Java.
+ */
+
+/*
+ * Gives the bytes of a raw reaction, or NULL if the buffer from Java is too
+ * small or if this can not be a reaction.
+ */
+static uint8_t *jni_raw_reaction(JNIEnv *env, jobject raw_message_buffer, jlong raw_message_len)
+{
+    /* HINT: there is always 1 byte for the action */
+    const jlong shortest = (jlong)tox_messagev2_size(1, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                           TOX_MESSAGEV2_ALTER_TYPE_REACTION);
+    const jlong longest = shortest + TOX_MESSAGEV2_MAX_REACTION_LENGTH;
+
+    if((raw_message_len < shortest) || (raw_message_len > longest))
+    {
+        return NULL;
+    }
+
+    return jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+}
+
+/*
+ * Makes the raw message for a reaction.
+ *
+ * action:             1 -> set the reaction, 2 -> remove the reaction
+ * emoji_buffer:       the bytes of the emoji, can be null to remove the reaction
+ * emoji_length:       1 to 64 bytes, or 0 to remove the reaction
+ * alter_id_buffer:    the id (hash) of the message to react to
+ * raw_message_buffer: the raw message is written here. It needs space for
+ *                     tox_messagev2_size(1 + emoji_length, TOX_FILE_KIND_MESSAGEV2_ALTER, 2) bytes
+ * msgid_buffer:       the id (hash) of the reaction itself is written here
+ *
+ * returns the length of the raw message in bytes, or a negative number on any error
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1reaction_1wrap(JNIEnv *env, jobject thiz,
+        jint action, jobject emoji_buffer, jlong emoji_length,
+        jobject alter_id_buffer, jlong ts_sec, jlong ts_ms,
+        jobject raw_message_buffer, jobject msgid_buffer)
+{
+    TRACE_LOGGER();
+
+    if((emoji_length < 0) || (emoji_length > TOX_MESSAGEV2_MAX_REACTION_LENGTH))
+    {
+        return (jlong)-1;
+    }
+
+    if((ts_sec < 0) || (ts_sec > UINT32_MAX) || (ts_ms < 0) || (ts_ms > UINT16_MAX))
+    {
+        return (jlong)-2;
+    }
+
+    const jlong raw_message_len = (jlong)tox_messagev2_size(1 + (uint32_t)emoji_length, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                                  TOX_MESSAGEV2_ALTER_TYPE_REACTION);
+    const uint8_t *emoji = jni_direct_buffer(env, emoji_buffer, emoji_length);
+    const uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *raw_message = jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+    uint8_t *msgid = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((alter_id == NULL) || (raw_message == NULL) || (msgid == NULL))
+    {
+        return (jlong)-3;
+    }
+
+    /* HINT: this also checks the action, and that there is an emoji when it is needed */
+    if(!tox_messagev2_reaction_wrap((TOX_MESSAGEV2_REACTION_ACTION)action, emoji, (uint32_t)emoji_length, alter_id,
+                                    (uint32_t)ts_sec, (uint16_t)ts_ms, raw_message, msgid))
+    {
+        return (jlong)-4;
+    }
+
+    return raw_message_len;
+}
+
+/*
+ * Reads a raw reaction.
+ *
+ * alter_id_buffer: the id (hash) of the message that it belongs to is written here
+ * emoji_buffer:    the bytes of the emoji are written here. It needs space for 64 bytes.
+ *                  ATTENTION: they come from a friend and are not checked here, they can be
+ *                  anything. Java has to check them before they are used
+ *
+ * returns the length of the emoji in bytes, 0 if the reaction is removed,
+ * or a negative number if this is not a good reaction
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1reaction(JNIEnv *env, jobject thiz,
+        jobject raw_message_buffer, jlong raw_message_len, jobject alter_id_buffer, jobject emoji_buffer)
+{
+    TRACE_LOGGER();
+    const uint8_t *raw_message = jni_raw_reaction(env, raw_message_buffer, raw_message_len);
+    uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *emoji = jni_direct_buffer(env, emoji_buffer, TOX_MESSAGEV2_MAX_REACTION_LENGTH);
+
+    if((raw_message == NULL) || (alter_id == NULL) || (emoji == NULL))
+    {
+        return (jint)-1;
+    }
+
+    TOX_MESSAGEV2_REACTION_ACTION action;
+    uint32_t emoji_length = 0;
+
+    if(!tox_messagev2_get_reaction(raw_message, (uint32_t)raw_message_len, &action, emoji, &emoji_length))
+    {
+        return (jint)-2;
+    }
+
+    if(!tox_messagev2_get_message_alter_id(raw_message, alter_id))
+    {
+        return (jint)-3;
+    }
+
+    /* HINT: toxcore has checked that there is no emoji only when the reaction is removed */
+    return (jint)emoji_length;
+}
+
+
 #endif
 /*
  * ------------------------------------------------------------
