@@ -470,6 +470,7 @@ jmethodID android_tox_callback_friend_message_cb_method = NULL;
 jmethodID android_tox_callback_friend_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_sync_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_correct_message_v2_cb_method = NULL;
+jmethodID android_tox_callback_friend_reaction_v2_cb_method = NULL;
 jmethodID android_tox_callback_friend_read_receipt_message_v2_cb_method = NULL;
 jmethodID android_tox_callback_file_recv_control_cb_method = NULL;
 jmethodID android_tox_callback_file_chunk_request_cb_method = NULL;
@@ -551,6 +552,7 @@ void friend_message_cb(Tox *tox, uint32_t friend_number, TOX_MESSAGE_TYPE type, 
 void friend_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_sync_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_correct_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
+void friend_reaction_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len);
 void friend_read_receipt_message_v2_cb(Tox *tox, uint32_t friend_number, uint32_t ts_sec, const uint8_t *msgid);
 
 void file_recv_control_cb(Tox *tox, uint32_t friend_number, uint32_t file_number, TOX_FILE_CONTROL control,
@@ -2197,6 +2199,11 @@ void init_tox_callbacks()
         tox_utils_callback_friend_correct_message_v2(tox_global, friend_correct_message_v2_cb);
     }
 
+    if(android_tox_callback_friend_reaction_v2_cb_method != NULL)
+    {
+        tox_utils_callback_friend_reaction_v2(tox_global, friend_reaction_v2_cb);
+    }
+
     tox_utils_callback_friend_read_receipt_message_v2(tox_global, friend_read_receipt_message_v2_cb);
     // -------- _callbacks_ --------
 #else
@@ -2860,6 +2867,67 @@ void friend_correct_message_v2_cb(Tox *tox, uint32_t friend_number, const uint8_
     }
 
     (*jnienv2)->DeleteLocalRef(jnienv2, text_java);
+    (*jnienv2)->DeleteLocalRef(jnienv2, raw_message_java);
+#endif
+}
+
+/*
+ * A friend has sent a reaction (an emoji) to a message. Java gets only the raw
+ * bytes, and reads them with tox_messagev2_get_reaction().
+ *
+ * HINT: if anything goes wrong here, then Java is not called. So there is no
+ *       receipt, and the friend sends the reaction again later.
+ */
+void friend_reaction_v2_cb(Tox *tox, uint32_t friend_number, const uint8_t *raw_message, size_t raw_message_len)
+{
+#ifdef TOX_MESSAGE_V2_ACTIVE
+
+    if((raw_message == NULL) || (raw_message_len < 1) || (raw_message_len > TOX_MAX_FILETRANSFER_SIZE_MSGV2))
+    {
+        return;
+    }
+
+    if((MainActivity == NULL) || (android_tox_callback_friend_reaction_v2_cb_method == NULL))
+    {
+        return;
+    }
+
+    JNIEnv *jnienv2 = jni_getenv();
+
+    if(jnienv2 == NULL)
+    {
+        return;
+    }
+
+    /* no calls into Java are allowed while an error of another callback is still active */
+    if((*jnienv2)->ExceptionCheck(jnienv2))
+    {
+        return;
+    }
+
+    jbyteArray raw_message_java = (*jnienv2)->NewByteArray(jnienv2, (jsize)raw_message_len);
+
+    if(raw_message_java == NULL)
+    {
+        /* Java has not enough memory */
+        (*jnienv2)->ExceptionClear(jnienv2);
+        return;
+    }
+
+    (*jnienv2)->SetByteArrayRegion(jnienv2, raw_message_java, 0, (jsize)raw_message_len, (const jbyte *)raw_message);
+    (*jnienv2)->CallStaticVoidMethod(jnienv2, MainActivity,
+                                     android_tox_callback_friend_reaction_v2_cb_method,
+                                     (jlong)friend_number,
+                                     raw_message_java,
+                                     (jlong)raw_message_len);
+
+    /* an error in the Java code must not stay active, other callbacks still have to run after this one */
+    if((*jnienv2)->ExceptionCheck(jnienv2))
+    {
+        (*jnienv2)->ExceptionDescribe(jnienv2);
+        (*jnienv2)->ExceptionClear(jnienv2);
+    }
+
     (*jnienv2)->DeleteLocalRef(jnienv2, raw_message_java);
 #endif
 }
@@ -4646,6 +4714,16 @@ void Java_com_zoffcc_applications_trifa_MainActivity_init__real(JNIEnv *env, job
     {
         (*env)->ExceptionClear(env);
         dbg(1, "this app can not handle corrections of messages");
+    }
+
+    android_tox_callback_friend_reaction_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
+            "android_tox_callback_friend_reaction_v2_cb_method", "(J[BJ)V");
+
+    /* an app that does not have this method yet must still start */
+    if(android_tox_callback_friend_reaction_v2_cb_method == NULL)
+    {
+        (*env)->ExceptionClear(env);
+        dbg(1, "this app can not handle reactions to messages");
     }
 
     android_tox_callback_friend_read_receipt_message_v2_cb_method = (*env)->GetStaticMethodID(env, MainActivity,
@@ -7712,6 +7790,197 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1correct
 
     if(!tox_util_friend_send_correct_message_v2(tox_global, (uint32_t)friend_number, raw_message,
             (uint32_t)raw_message_len))
+    {
+        return (jint)-4;
+    }
+
+    return (jint)0;
+#else
+    return (jint)-99;
+#endif
+}
+
+
+/*
+ * MessageV2 reactions: an emoji for a message of a friend, or for an own message.
+ *
+ * HINT: here an emoji is only a number of bytes. What these bytes mean is the job of Java.
+ */
+
+/*
+ * Gives the bytes of a raw reaction, or NULL if the buffer from Java is too
+ * small or if this can not be a reaction.
+ */
+static uint8_t *jni_raw_reaction(JNIEnv *env, jobject raw_message_buffer, jlong raw_message_len)
+{
+    /* HINT: there is always 1 byte for the action */
+    const jlong shortest = (jlong)tox_messagev2_size(1, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                           TOX_MESSAGEV2_ALTER_TYPE_REACTION);
+    const jlong longest = shortest + TOX_MESSAGEV2_MAX_REACTION_LENGTH;
+
+    if((raw_message_len < shortest) || (raw_message_len > longest))
+    {
+        return NULL;
+    }
+
+    return jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+}
+
+/*
+ * Makes the raw message for a reaction.
+ *
+ * action:             1 -> set the reaction, 2 -> remove the reaction
+ * emoji_buffer:       the bytes of the emoji, can be null to remove the reaction
+ * emoji_length:       1 to 64 bytes, or 0 to remove the reaction
+ * alter_id_buffer:    the id (hash) of the message to react to
+ * raw_message_buffer: the raw message is written here. It needs space for
+ *                     tox_messagev2_size(1 + emoji_length, TOX_FILE_KIND_MESSAGEV2_ALTER, 2) bytes
+ * msgid_buffer:       the id (hash) of the reaction itself is written here
+ *
+ * returns the length of the raw message in bytes, or a negative number on any error
+ */
+JNIEXPORT jlong JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1reaction_1wrap(JNIEnv *env, jobject thiz,
+        jint action, jobject emoji_buffer, jlong emoji_length,
+        jobject alter_id_buffer, jlong ts_sec, jlong ts_ms,
+        jobject raw_message_buffer, jobject msgid_buffer)
+{
+    TRACE_LOGGER();
+
+    if((emoji_length < 0) || (emoji_length > TOX_MESSAGEV2_MAX_REACTION_LENGTH))
+    {
+        return (jlong)-1;
+    }
+
+    if((ts_sec < 0) || (ts_sec > UINT32_MAX) || (ts_ms < 0) || (ts_ms > UINT16_MAX))
+    {
+        return (jlong)-2;
+    }
+
+    const jlong raw_message_len = (jlong)tox_messagev2_size(1 + (uint32_t)emoji_length, TOX_FILE_KIND_MESSAGEV2_ALTER,
+                                  TOX_MESSAGEV2_ALTER_TYPE_REACTION);
+    const uint8_t *emoji = jni_direct_buffer(env, emoji_buffer, emoji_length);
+    const uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *raw_message = jni_direct_buffer(env, raw_message_buffer, raw_message_len);
+    uint8_t *msgid = jni_direct_buffer(env, msgid_buffer, TOX_PUBLIC_KEY_SIZE);
+
+    if((alter_id == NULL) || (raw_message == NULL) || (msgid == NULL))
+    {
+        return (jlong)-3;
+    }
+
+    /* HINT: this also checks the action, and that there is an emoji when it is needed */
+    if(!tox_messagev2_reaction_wrap((TOX_MESSAGEV2_REACTION_ACTION)action, emoji, (uint32_t)emoji_length, alter_id,
+                                    (uint32_t)ts_sec, (uint16_t)ts_ms, raw_message, msgid))
+    {
+        return (jlong)-4;
+    }
+
+    return raw_message_len;
+}
+
+/*
+ * Reads a raw reaction.
+ *
+ * alter_id_buffer: the id (hash) of the message that it belongs to is written here
+ * emoji_buffer:    the bytes of the emoji are written here. It needs space for 64 bytes.
+ *                  ATTENTION: they come from a friend and are not checked here, they can be
+ *                  anything. Java has to check them before they are used
+ *
+ * returns the length of the emoji in bytes, 0 if the reaction is removed,
+ * or a negative number if this is not a good reaction
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1reaction(JNIEnv *env, jobject thiz,
+        jobject raw_message_buffer, jlong raw_message_len, jobject alter_id_buffer, jobject emoji_buffer)
+{
+    TRACE_LOGGER();
+    const uint8_t *raw_message = jni_raw_reaction(env, raw_message_buffer, raw_message_len);
+    uint8_t *alter_id = jni_direct_buffer(env, alter_id_buffer, TOX_PUBLIC_KEY_SIZE);
+    uint8_t *emoji = jni_direct_buffer(env, emoji_buffer, TOX_MESSAGEV2_MAX_REACTION_LENGTH);
+
+    if((raw_message == NULL) || (alter_id == NULL) || (emoji == NULL))
+    {
+        return (jint)-1;
+    }
+
+    TOX_MESSAGEV2_REACTION_ACTION action;
+    uint32_t emoji_length = 0;
+
+    if(!tox_messagev2_get_reaction(raw_message, (uint32_t)raw_message_len, &action, emoji, &emoji_length))
+    {
+        return (jint)-2;
+    }
+
+    if(!tox_messagev2_get_message_alter_id(raw_message, alter_id))
+    {
+        return (jint)-3;
+    }
+
+    /* HINT: toxcore has checked that there is no emoji only when the reaction is removed */
+    return (jint)emoji_length;
+}
+
+/*
+ * returns 1 if this friend can use reactions, otherwise 0
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1can_1reaction_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if((tox_global == NULL) || (!jni_is_friend_number(friend_number)))
+    {
+        return (jint)0;
+    }
+
+    if(tox_util_friend_can_reaction_v2(tox_global, (uint32_t)friend_number))
+    {
+        return (jint)1;
+    }
+
+#endif
+    return (jint)0;
+}
+
+/*
+ * Sends a raw message that was made with tox_messagev2_reaction_wrap(). Use the
+ * same raw message again to resend it.
+ *
+ * is_relay: 1 -> friend_number is the relay (ToxProxy) of a friend, otherwise 0.
+ *           ATTENTION: check first that the friend himself can use reactions. An
+ *           older app would change the text of the message to the emoji
+ *
+ * returns 0 if it was sent, or a negative number on any error
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1reaction_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number, jint is_relay, jobject raw_message_buffer, jlong raw_message_len)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if(tox_global == NULL)
+    {
+        return (jint)-1;
+    }
+
+    if(!jni_is_friend_number(friend_number))
+    {
+        return (jint)-2;
+    }
+
+    const uint8_t *raw_message = jni_raw_reaction(env, raw_message_buffer, raw_message_len);
+
+    if(raw_message == NULL)
+    {
+        return (jint)-3;
+    }
+
+    if(!tox_util_friend_send_reaction_v2(tox_global, (uint32_t)friend_number, is_relay == 1, raw_message,
+                                         (uint32_t)raw_message_len))
     {
         return (jint)-4;
     }
