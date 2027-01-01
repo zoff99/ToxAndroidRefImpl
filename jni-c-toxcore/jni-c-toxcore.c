@@ -7843,6 +7843,76 @@ Java_com_zoffcc_applications_trifa_MainActivity_tox_1messagev2_1get_1reaction(JN
     return (jint)emoji_length;
 }
 
+/*
+ * returns 1 if this friend can use reactions, otherwise 0
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1can_1reaction_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if((tox_global == NULL) || (!jni_is_friend_number(friend_number)))
+    {
+        return (jint)0;
+    }
+
+    if(tox_util_friend_can_reaction_v2(tox_global, (uint32_t)friend_number))
+    {
+        return (jint)1;
+    }
+
+#endif
+    return (jint)0;
+}
+
+/*
+ * Sends a raw message that was made with tox_messagev2_reaction_wrap(). Use the
+ * same raw message again to resend it.
+ *
+ * is_relay: 1 -> friend_number is the relay (ToxProxy) of a friend, otherwise 0.
+ *           ATTENTION: check first that the friend himself can use reactions. An
+ *           older app would change the text of the message to the emoji
+ *
+ * returns 0 if it was sent, or a negative number on any error
+ */
+JNIEXPORT jint JNICALL
+Java_com_zoffcc_applications_trifa_MainActivity_tox_1util_1friend_1send_1reaction_1v2(JNIEnv *env, jobject thiz,
+        jlong friend_number, jint is_relay, jobject raw_message_buffer, jlong raw_message_len)
+{
+    TRACE_LOGGER();
+#ifdef TOX_HAVE_TOXUTIL
+
+    if(tox_global == NULL)
+    {
+        return (jint)-1;
+    }
+
+    if(!jni_is_friend_number(friend_number))
+    {
+        return (jint)-2;
+    }
+
+    const uint8_t *raw_message = jni_raw_reaction(env, raw_message_buffer, raw_message_len);
+
+    if(raw_message == NULL)
+    {
+        return (jint)-3;
+    }
+
+    if(!tox_util_friend_send_reaction_v2(tox_global, (uint32_t)friend_number, is_relay == 1, raw_message,
+                                         (uint32_t)raw_message_len))
+    {
+        return (jint)-4;
+    }
+
+    return (jint)0;
+#else
+    return (jint)-99;
+#endif
+}
+
 
 #endif
 /*
